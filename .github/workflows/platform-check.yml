@@ -14,8 +14,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install "scrapling[fetchers]==0.5.4"
@@ -26,6 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - run: docker build -t spike spike
-      - run: docker run --rm --memory=2g --cpus=2 --shm-size=1g spike python platform_check.py
+      - run: docker run --rm -e GITHUB_ACTIONS --memory=2g --cpus=2 --shm-size=1g spike python platform_check.py
