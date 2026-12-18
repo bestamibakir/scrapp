@@ -1,0 +1,31 @@
+# Spike (throwaway): run the design's platform checks on Windows, x86 Linux and x86 Linux in Docker.
+name: platform-check
+on:
+  push:
+    branches: [spike/platform-check]
+  workflow_dispatch:
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "scrapling[fetchers]==0.5.4"
+      - run: scrapling install
+      - run: python spike/platform_check.py
+
+  docker-amd64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t spike spike
+      - run: docker run --rm --memory=2g --cpus=2 --shm-size=1g spike python platform_check.py
