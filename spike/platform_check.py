@@ -140,6 +140,10 @@ def main():
         record("scrapling_unexpected_error", False, error=f"{type(e).__name__}: {str(e)[:200]}")
     failed = [r["check"] for r in RESULTS if r["required"] and not r["ok"]]
     print("SUMMARY", json.dumps({"failed_required": failed, "total": len(RESULTS)}))
+    if os.environ.get("GITHUB_ACTIONS"):
+        # job logs need admin rights to read via API; check-run annotations are public on a public repo
+        compact = [{k: v for k, v in r.items() if k != "required"} for r in RESULTS]
+        print("::notice title=platform-check " + platform.system() + "::" + json.dumps(compact, ensure_ascii=True), flush=True)
     sys.exit(1 if failed else 0)
 
 
