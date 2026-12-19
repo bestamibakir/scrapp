@@ -69,6 +69,12 @@ def test_429_retry_after_penalizes_domain(local_site, tmp_path, monkeypatch):
     local_site.routes["/p/1"] = local_site.routes["/429"]; run(local_job(local_site, tmp_path), tmp_path)
     assert 7.0 in seen
 
+def test_timeout_retry_penalizes_domain_once(local_site, tmp_path, monkeypatch):
+    seen = []; monkeypatch.setattr(DomainLimiter, "penalize", lambda self, d, retry_after=None: seen.append(retry_after))
+    job = local_job(local_site, tmp_path, start_urls=[local_site.base + "/p/1"], start_page="detail")
+    http = FakeEngine("http", responses={"/p/1": [FetchError("timeout", "t"), ok_result(local_site.routes["/p/1"])]})
+    run(job, tmp_path, engine_factory=lambda n: http); assert seen == [None]
+
 def test_blocked_reports_proxy_and_switches(local_site, tmp_path):
     job = local_job(local_site, tmp_path, start_urls=[local_site.base + "/p/1"], start_page="detail", **{"proxy.pool": "datacenter"})
     http = FakeEngine("http", responses={"/p/1": [result(403), ok_result(local_site.routes["/p/1"])]})

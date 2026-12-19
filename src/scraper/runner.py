@@ -370,9 +370,9 @@ class Runner:
                 if getattr(verdict, flag):
                     self.metrics.count(flag)
             self._report(proxy, "blocked")
-            self.limiter.penalize(domain, parse_retry_after(res.headers.get("retry-after")) if res.status == 429 else None)
             failure = "cloudflare" if verdict.cloudflare else "captcha" if verdict.captcha else "blocked"
-            await self._retry(row, failure, verdict.reason, name, page_engine, res.html)
+            retry_after = parse_retry_after(res.headers.get("retry-after")) if res.status == 429 else None
+            await self._retry(row, failure, verdict.reason, name, page_engine, res.html, retry_after)
             return
         self._report(proxy, "ok")
         self.limiter.reward(domain)
@@ -381,7 +381,7 @@ class Runner:
         self._handle_page(row, rule, res)
 
     async def _retry(self, row: RequestRow, failure: Failure, reason: str, engine: str, page_engine: str,
-                     html: str) -> None:
+                     html: str, retry_after: float | None = None) -> None:
         plan = plan_retry(row.attempts + 1, failure, engine, page_engine, self.proxy.has_proxies, self.job.retry,
                           self.job.browser.solve_cloudflare, self._rng)
         if plan.call_solver and not (await self._solver.solve(row.url, html, {"engine": engine})).solved:
@@ -389,6 +389,7 @@ class Runner:
         elif plan.give_up:
             self._fail(row, reason)
         else:
+            self.limiter.penalize(urlsplit(row.url).hostname or "", retry_after)  # spec §9: every retry slows the domain
             self.metrics.count("retries")
             if plan.use_engine != engine:
                 self.metrics.count("escalations")
