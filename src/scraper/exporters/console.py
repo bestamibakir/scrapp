@@ -32,7 +32,7 @@ class ConsoleExporter(Exporter):
         return bool(self._rows)
 
     def flush_due(self) -> bool:
-        return False
+        return self.has_buffered()
 
     def flush(self) -> None:
         out = self.stream or sys.stdout

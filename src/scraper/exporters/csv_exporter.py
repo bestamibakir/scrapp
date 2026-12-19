@@ -13,6 +13,19 @@ from scraper.config import OutputConfig
 from scraper.exporters.base import Exporter, row_key
 
 _BOM = "\ufeff"
+csv.field_size_limit(2**31 - 1)  # readers default to 131072 chars; the writer has no limit
+
+
+def _part_path(first: Path, n: int) -> Path:
+    return first.with_name(f"{first.stem}_part{n:03d}{first.suffix}")
+
+
+def _with_parts(paths: list[Path]) -> list[Path]:
+    """Add part files rotation created after the saved paths (names are deterministic)."""
+    out = list(paths)
+    while out and _part_path(out[0], len(out) + 1).exists():
+        out.append(_part_path(out[0], len(out) + 1))
+    return out
 
 
 def resolve_new_path(cfg: OutputConfig, job: str, now: datetime) -> Path:
@@ -36,6 +49,7 @@ def _read(path: Path, cfg: OutputConfig):
 
 def recover_csv(paths: list[Path], columns: list[str], cfg: OutputConfig) -> set[str]:
     """Cut a torn tail off the last file; return dedup keys of all complete rows."""
+    paths = _with_parts(paths)
     existing = [p for p in paths if p.exists()]
     if paths and paths[-1].exists():
         data = paths[-1].read_bytes()
@@ -90,7 +104,9 @@ class CsvExporter(Exporter):
 
     def open(self, resume: bool) -> None:
         Path(self.cfg.dir).mkdir(parents=True, exist_ok=True)
-        if not (resume and self.paths):
+        if resume and self.paths:
+            self.paths = _with_parts(self.paths)
+        else:
             self.paths = [resolve_new_path(self.cfg, self.job, self._now())]
         self._open_file(self.paths[-1])
         self._last_flush = self._clock()
@@ -104,8 +120,7 @@ class CsvExporter(Exporter):
         self._sync()
         assert self._f is not None
         self._f.close()
-        first = self.paths[0]
-        path = first.with_name(f"{first.stem}_part{len(self.paths) + 1:03d}{first.suffix}")
+        path = _part_path(self.paths[0], len(self.paths) + 1)
         self.paths.append(path)
         self._open_file(path)
 

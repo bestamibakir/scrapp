@@ -76,3 +76,24 @@ def test_row_key(): r = rows("A")[0]; assert row_key(r, []) == "u/A" and row_key
 def test_console_exporter_prints_table():
     s = io.StringIO(); e = ConsoleExporter(COLS, s); e.open(False); e.write(rows("A" * 60)); e.flush()
     assert "title" in s.getvalue() and "A" * 39 + "…" in s.getvalue()
+
+def test_crash_after_rotation_recovers_and_resumes_into_parts(tmp_path):
+    e = CsvExporter(mk(tmp_path, rotate_rows=2), COLS, "j"); e.open(False); e.write(rows("A", "B", "C")); e.flush(); e.close()
+    saved = [e.paths[0]]  # runner only knew the first part
+    with open(e.paths[1], "ab") as f: f.write(b"Tor")
+    cfg = mk(tmp_path, rotate_rows=2, dedup_key=["title"])
+    assert recover_csv(saved, COLS, cfg) == {"A", "B", "C"}
+    assert recover_csv([*saved, tmp_path / "gone.csv"], COLS, mk(tmp_path, dedup_key=["title"])) >= {"A", "B"}  # missing LAST path is skipped
+    e2 = CsvExporter(cfg, COLS, "j", paths=saved); e2.open(True); e2.write(rows("D", "E")); e2.flush(); e2.close()
+    assert [p.name for p in e2.paths] == ["j.csv", "j_part002.csv", "j_part003.csv"]
+    back = [r["title"] for p in e2.paths for r in csv.DictReader(p.open(encoding="utf-8-sig", newline=""), delimiter=";")]
+    assert back == ["A", "B", "C", "D", "E"]
+
+def test_huge_field_recovers_and_resumes(tmp_path):
+    e = CsvExporter(mk(tmp_path), COLS, "j"); e.open(False); e.write(rows("x" * 200_000)); e.flush(); e.close()
+    assert len(recover_csv(e.paths, COLS, mk(tmp_path))) == 1
+    e2 = CsvExporter(mk(tmp_path), COLS, "j", paths=e.paths); e2.open(True); e2.close()
+
+def test_console_flush_due_when_buffered():
+    e = ConsoleExporter(COLS, io.StringIO()); assert not e.flush_due()
+    e.write(rows("A")); assert e.flush_due()
