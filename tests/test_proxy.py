@@ -74,3 +74,18 @@ def test_update_keeps_counters_and_browser_pool():
     m, _ = mgr(["http://p1:1", GW("http://u-{session}:p@g:7")]); m.report("http://p1:1", "blocked")
     m.update([ProxyEntry("http://p1:1", "static")]); assert m._entries[0].failures == 1
     m.update([ProxyEntry("http://u-{session}:p@g:7", "gateway")]); assert m.browser_pool() == ["http://u-init:p@g:7"]
+
+@pytest.mark.parametrize("url", ["http://g:7", "http://u-{session}:p@g:7"])
+def test_gateway_never_blacklisted(url):
+    m, t = mgr([GW(url)], max_failures=2, sleep=lambda s: _adv(t, s))
+    for _ in range(2): m.report(pick(m), "proxy_error")
+    e = m._entries[0]; assert not e.blacklisted and e.cooldown_until == 60 + 120
+    assert pick(m) is not None and t[0] >= e.cooldown_until
+
+async def _adv(t, s): t[0] += s
+
+def test_all_cooling_logs_wait(caplog):
+    async def sleep(s): t[0] += s
+    m, t = mgr(["http://u:p@p1:1"], sleep=sleep); m.report("http://u:p@p1:1", "blocked")
+    with caplog.at_level("WARNING", logger="scraper"): pick(m)
+    assert "60" in caplog.text and "://" not in caplog.text

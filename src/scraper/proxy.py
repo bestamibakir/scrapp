@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import random
 import re
 import time
@@ -18,6 +19,7 @@ from scraper.log import mask_secret
 
 Outcome = Literal["ok", "blocked", "timeout", "proxy_error"]
 _SESSION = "{session}"
+log = logging.getLogger("scraper")
 
 
 @dataclass
@@ -128,12 +130,14 @@ class ProxyManager:
             live = [x for x in self._entries if not x.blacklisted]
             if not live:
                 raise RuntimeError("Tüm proxy'ler kara listede")
-            await self._sleep(max(0.0, min(x.cooldown_until for x in live) - self._clock()))
+            wait = max(0.0, min(x.cooldown_until for x in live) - self._clock())
+            log.warning("Tüm proxy'ler soğumada, %.0f sn bekleniyor", wait)
+            await self._sleep(wait)
 
     def _fail(self, e: ProxyEntry) -> None:
         e.failures += 1
         e.cooldown_until = self._clock() + self._cooldown * 2 ** (e.failures - 1)
-        if e.failures >= self._max_failures:
+        if e.kind == "static" and e.failures >= self._max_failures:  # gateways only cool down
             e.blacklisted = True
 
     def report(self, proxy: str, outcome: Outcome) -> None:
