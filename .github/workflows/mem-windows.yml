@@ -1,0 +1,20 @@
+# Spike (throwaway): long browser crawl memory on Windows with the real framework from main.
+name: mem-windows
+on:
+  push:
+    branches: [spike/platform-check]
+jobs:
+  mem:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/checkout@v5
+        with: {ref: main, path: app}
+      - uses: actions/setup-python@v6
+        with: {python-version: "3.12"}
+      - run: pip install -e ./app psutil
+      - run: scrapling install
+      - run: python spike/mem_long.py app recycle150 600 150
+      - if: always()
+        run: python spike/mem_long.py app norecycle 600 100000

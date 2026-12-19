@@ -1,8 +1,6 @@
 # Spike (throwaway): run the design's platform checks on Windows, x86 Linux and x86 Linux in Docker.
 name: platform-check
 on:
-  push:
-    branches: [spike/platform-check]
   workflow_dispatch:
 
 jobs:
