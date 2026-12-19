@@ -20,4 +20,5 @@ def create_engine(
     if name == "crawl4ai":
         from .crawl4ai_engine import Crawl4aiEngine
         return Crawl4aiEngine()
-    raise NotImplementedError(f"'{name}' motoru henüz bağlanmadı")  # browser: Task 11
+    from .browser import BrowserEngine
+    return BrowserEngine(job.browser, job.timeout, proxy_pool)
