@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Literal
@@ -53,11 +54,11 @@ CREATE INDEX IF NOT EXISTS idx_requests_claim ON requests(status, next_try_at);
 CREATE TABLE IF NOT EXISTS seen_items(key TEXT PRIMARY KEY NOT NULL);
 CREATE TABLE IF NOT EXISTS run(key TEXT PRIMARY KEY NOT NULL, value TEXT);
 """
-_INSERT = "INSERT OR IGNORE INTO requests(fp,url,page,depth,meta,updated_at) VALUES(?,?,?,?,?,unixepoch('subsec'))"
+_INSERT = "INSERT OR IGNORE INTO requests(fp,url,page,depth,meta,updated_at) VALUES(?,?,?,?,?,?)"
 
 
 def _row(r: NewRequest) -> tuple:
-    return (fingerprint(r.url, r.page), r.url, r.page, r.depth, json.dumps(r.meta, ensure_ascii=False))
+    return (fingerprint(r.url, r.page), r.url, r.page, r.depth, json.dumps(r.meta, ensure_ascii=False), time.time())
 
 
 class StateStore:
@@ -105,7 +106,7 @@ class StateStore:
             for c in items:
                 self._add(c.children)
                 self._conn.executemany("INSERT INTO seen_items(key) VALUES(?) ON CONFLICT DO NOTHING", [(k,) for k in c.item_keys])
-                self._conn.execute("UPDATE requests SET status='done', updated_at=unixepoch('subsec') WHERE fp=?", (c.fp,))
+                self._conn.execute("UPDATE requests SET status='done', updated_at=? WHERE fp=?", (time.time(), c.fp))
         except BaseException:
             self._conn.execute("ROLLBACK")
             raise
@@ -114,11 +115,11 @@ class StateStore:
     def reschedule(self, fp: str, attempts: int, next_try_at: float, engine: str | None, meta: dict, error: str) -> None:
         self._conn.execute(
             "UPDATE requests SET status='pending', attempts=?, next_try_at=?, engine=?, meta=?, error=?, "
-            "updated_at=unixepoch('subsec') WHERE fp=?",
-            (attempts, next_try_at, engine, json.dumps(meta, ensure_ascii=False), error, fp))
+            "updated_at=? WHERE fp=?",
+            (attempts, next_try_at, engine, json.dumps(meta, ensure_ascii=False), error, time.time(), fp))
 
     def finish(self, fp: str, status: Literal["failed", "skipped"], reason: str) -> None:
-        self._conn.execute("UPDATE requests SET status=?, error=?, updated_at=unixepoch('subsec') WHERE fp=?", (status, reason, fp))
+        self._conn.execute("UPDATE requests SET status=?, error=?, updated_at=? WHERE fp=?", (status, reason, time.time(), fp))
 
     def reset_in_progress(self) -> int:
         return self._conn.execute("UPDATE requests SET status='pending' WHERE status='in_progress'").rowcount

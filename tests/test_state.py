@@ -49,3 +49,18 @@ def test_finish_and_merge_seen():
     s.finish(r.fp, "skipped", "robots"); s.merge_seen(["a", "a", "b"])
     assert s.counts() == {"skipped": 1} and s.has_seen("a") and s.is_idle() and s.next_wakeup() is None
     s.close()
+
+
+def test_updated_at_is_wall_clock_float():
+    s = StateStore(":memory:")
+    def stamp(fp):
+        v = s._conn.execute("SELECT updated_at FROM requests WHERE fp=?", (fp,)).fetchone()[0]
+        s._conn.execute("UPDATE requests SET updated_at=NULL WHERE fp=?", (fp,))
+        assert isinstance(v, float) and abs(v - time.time()) < 5
+    reqs = [NewRequest(f"https://e.com/{i}", "d", 0) for i in range(3)]
+    s.add(reqs); [stamp(fingerprint(r.url, r.page)) for r in reqs]
+    a, b, c = (s.claim_next(0) for _ in range(3))
+    s.complete_many([Completion(a.fp, [], [])]); stamp(a.fp)
+    s.reschedule(b.fp, 1, 0, None, {}, "e"); stamp(b.fp)
+    s.finish(c.fp, "failed", "x"); stamp(c.fp)
+    s.close()
