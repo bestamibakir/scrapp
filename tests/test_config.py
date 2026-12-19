@@ -49,6 +49,14 @@ def test_playwright_alias_and_auto_browser_for_scroll():
     assert load_dict(d).effective_engine("listing") == "browser"
 
 
+def test_columns_have_no_duplicates():
+    d = base_job()
+    c = {"category": {"css": "h1::text"}}
+    set_path(d, "pages.listing.follow", [{"css": "a", "page": "detail", "carry": c}, {"css": "b", "page": "detail", "carry": c}])
+    set_path(d, "pages.detail.items.fields.category", {"css": "h2::text"})
+    assert load_dict(d).columns() == ["category", "title", "_url", "_scraped_at"]
+
+
 def test_pagination_max_alias():
     d = base_job(); set_path(d, "pages.listing.pagination", {"type": "query_param", "max": 100})
     assert load_dict(d).pages["listing"].pagination.max_pages == 100

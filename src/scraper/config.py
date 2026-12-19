@@ -258,7 +258,9 @@ class JobConfig(_Model):
             names = list(page.items.fields) if page.items else []
             for f in page.follow:
                 names += f.carry
-            cols += [n for n in names if n not in cols]
+            for n in names:
+                if n not in cols:
+                    cols.append(n)
         if self.output.include_meta:
             cols += ["_url", "_scraped_at"]
         return cols
