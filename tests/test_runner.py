@@ -12,9 +12,9 @@ from conftest import local_job
 EXPECTED = {"Ürün 1", "Ürün 2", "Ürün 3", "Ürün 4", "Gizli"}   # robots kapalıyken /private/x de taranır
 
 
-def make_runner(job, tmp_path, engine_factory=None, **opts):
+def make_runner(job, tmp_path, engine_factory=None, settings=None, **opts):
     opts = RunOptions(state_dir=tmp_path / "state", log_dir=tmp_path / "logs", **opts)
-    return Runner(job, load_settings({}), opts, engine_factory=engine_factory)
+    return Runner(job, settings or load_settings({}), opts, engine_factory=engine_factory)
 
 
 def run(job, tmp_path, **opts):
@@ -109,3 +109,33 @@ def test_request_stop_finishes_in_flight_and_is_resumable(local_site, tmp_path):
     res = asyncio.run(runner.run())
     assert res.interrupted and names == ["http"] and [r["title"] for r in csv_rows(tmp_path)] == ["Ürün 1"]
     assert not run(job, tmp_path, resume=True).interrupted and {r["title"] for r in csv_rows(tmp_path)} >= EXPECTED
+
+
+@pytest.mark.parametrize("conc", [1, 4])
+def test_batched_flush_drains_everything(local_site, tmp_path, conc):
+    local_site.routes["/p/5"] = local_site.routes["/p/4"]
+    job = local_job(local_site, tmp_path, concurrency=conc, **{"output.flush_rows": 50, "output.flush_seconds": 1000})
+    res = run(job, tmp_path); titles = [r["title"] for r in csv_rows(tmp_path)]
+    assert set(titles) == EXPECTED and len(titles) == 5 and res.summary["pages"]["ok"] == 8
+    s = StateStore(tmp_path / "state" / "local.sqlite"); counts = s.counts(); s.close()
+    assert set(counts) == {"done"}
+
+def test_batched_crash_mid_batch_then_resume(local_site, tmp_path, monkeypatch):
+    job = local_job(local_site, tmp_path, concurrency=4, **{"output.flush_rows": 2, "output.flush_seconds": 1000})
+    real = StateStore.complete_many; n = {"c": 0}
+    def crashing(self, items):
+        n["c"] += 1
+        if n["c"] == 2: raise RuntimeError("crash")
+        return real(self, items)
+    monkeypatch.setattr(StateStore, "complete_many", crashing)
+    with pytest.raises(RuntimeError): run(job, tmp_path)
+    monkeypatch.setattr(StateStore, "complete_many", real)
+    run(job, tmp_path, resume=True); titles = [r["title"] for r in csv_rows(tmp_path)]
+    assert set(titles) >= EXPECTED and len(titles) == len(set(titles))
+
+def test_refused_run_never_calls_proxy_provider(local_site, tmp_path, monkeypatch):
+    run(local_job(local_site, tmp_path), tmp_path); calls = []
+    monkeypatch.setattr("scraper.proxy._fetch_text", lambda url: calls.append(url) or "")
+    settings = load_settings({"PROXIES_DATACENTER": "api:http://127.0.0.1:9/list"})
+    with pytest.raises(StateExistsError): run(local_job(local_site, tmp_path, **{"proxy.pool": "datacenter"}), tmp_path, settings=settings)
+    assert calls == []
