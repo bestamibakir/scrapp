@@ -13,7 +13,18 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
-      - run: python -m pytest
+      - name: pytest
+        shell: bash
+        run: |
+          python -m pytest -rfE 2>&1 | tee pytest.log
+          exit ${PIPESTATUS[0]}
+      - name: failures as annotations  # GitHub keeps 10 per step: the tail first, then the FAILED/ERROR lines
+        if: failure()
+        shell: bash
+        run: |
+          esc() { sed -e 's/%/%25/g' -e 's/\r//g'; }
+          echo "::error title=pytest tail::$(tail -n 30 pytest.log | esc | awk '{printf "%s%%0A", $0}')"
+          grep -E '^(FAILED|ERROR) ' pytest.log | esc | head -n 9 | sed 's/^/::error::/' || true
   docker:
     runs-on: ubuntu-latest
     steps:

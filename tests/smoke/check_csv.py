@@ -5,6 +5,7 @@ import sys
 
 
 def main(argv):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows pipes default to cp1252; "satır" would crash
     pattern, minimum = argv[1], int(argv[2])
     needle = argv[3] if len(argv) > 3 else None
     rows, found = 0, needle is None

@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ def test_example_engines():
 @pytest.mark.parametrize("eol", [b"\r\n", b"\r\r\n"])
 def test_check_csv_script(tmp_path, eol):
     (tmp_path / "a.csv").write_bytes("\ufeffh".encode("utf-8") + eol + b"bypassed!" + eol)
-    ok = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "1", "bypassed"]).returncode
-    bad = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "2"]).returncode
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}   # a captured stdout on Windows: printing "satır" must not crash
+    ok = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "1", "bypassed"], env=env).returncode
+    bad = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "2"], env=env).returncode
     assert (ok, bad) == (0, 1)
