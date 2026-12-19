@@ -365,6 +365,10 @@ class Runner:
             self._report(proxy, "ok")  # the proxy worked; the page is gone
             self._fail(row, verdict.reason)
             return
+        if verdict.server_error:  # the site failed, not the proxy: cool it like a timeout
+            self._report(proxy, "timeout")
+            await self._retry(row, "server_error", verdict.reason, name, page_engine, res.html)
+            return
         if verdict.blocked:
             for flag in ("blocked", "captcha", "cloudflare"):
                 if getattr(verdict, flag):

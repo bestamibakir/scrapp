@@ -12,7 +12,7 @@ from scraper.engines.http import HttpEngine
 from scraper.limiter import DomainLimiter
 from scraper.runner import RunOptions, Runner, install_signal_handlers
 from scraper.state import StateStore
-from conftest import local_job
+from conftest import _HTML, _page, _product, local_job
 from test_runner import EXPECTED, csv_rows, make_runner, run
 
 
@@ -159,3 +159,67 @@ def test_signal_handler_calls_on_stop():
         undo = install_signal_handlers(asyncio.get_running_loop(), lambda: called.append(1))
         signal.raise_signal(signal.SIGINT); await asyncio.sleep(0.05); undo()
     asyncio.run(main()); assert called == [1]
+
+
+JSD = ("<script>(function(){var a=document.createElement('script');"
+       "a.src='/cdn-cgi/challenge-platform/scripts/jsd/main.js';document.head.appendChild(a);})();</script>")
+
+def errors(tmp_path):
+    s = StateStore(tmp_path / "state" / "local.sqlite")
+    out = {url.rsplit("/", 1)[-1] or "/": err for url, err in s._conn.execute("SELECT url, error FROM requests WHERE status='failed'")}
+    s.close(); return out
+
+def test_cf_jsd_script_on_good_page_is_scraped(local_site, tmp_path):
+    local_site.routes["/p/1"] = (200, _HTML, _page(_product("Ürün 1", "1.234,51") + JSD))
+    res = run(local_job(local_site, tmp_path), tmp_path)
+    assert "Ürün 1" in {r["title"] for r in csv_rows(tmp_path)} and local_site.hits["/p/1"] == 1 and res.summary["captcha"] == 0
+
+def test_recaptcha_form_on_good_page_is_scraped(local_site, tmp_path):
+    local_site.routes["/p/2"] = (200, _HTML, _page(_product("Ürün 2", "1.234,52") + '<form><div class="g-recaptcha" data-sitekey="k"></div></form>'))
+    run(local_job(local_site, tmp_path), tmp_path); assert "Ürün 2" in {r["title"] for r in csv_rows(tmp_path)}
+
+def test_500_detail_is_retried_and_failed_not_scraped(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, **{"pages.detail.expect": None, "output.dedup_key": []})
+    local_site.routes["/p/3"] = (500, _HTML, _page("<h1>Internal Server Error</h1>"))
+    res = run(job, tmp_path)
+    assert not [r for r in csv_rows(tmp_path) if r["_url"].endswith("/p/3")] and local_site.hits["/p/3"] == 3
+    assert res.summary["pages"]["failed"] == 2 and errors(tmp_path)["3"] == "http_500"   # /p/3 + the 404 /p/5
+
+def test_502_then_200_on_listing_keeps_paginating(local_site, tmp_path):
+    good = local_site.routes["/page/2"]; local_site.routes["/page/2"] = (502, _HTML, _page("<h1>Bad gateway</h1>"))
+    class Recovers(HttpEngine):
+        async def fetch(self, req):
+            r = await super().fetch(req)
+            if req.url.endswith("/page/2"): local_site.routes["/page/2"] = good
+            return r
+    res = run(local_job(local_site, tmp_path), tmp_path, engine_factory=lambda n: Recovers(5))
+    assert local_site.hits["/page/2"] == 2 and local_site.hits["/p/4"] == 1 and res.summary["statuses"]["502"] == 1
+    assert "Ürün 4" in {r["title"] for r in csv_rows(tmp_path)}
+
+def test_401_fails_without_retry(local_site, tmp_path):
+    local_site.routes["/p/1"] = (401, _HTML, _page(_product("Ürün 1", "1,00")))
+    res = run(local_job(local_site, tmp_path), tmp_path)
+    assert local_site.hits["/p/1"] == 1 and res.summary["retries"] == 0 and errors(tmp_path)["1"] == "http_401"
+    assert "Ürün 1" not in {r["title"] for r in csv_rows(tmp_path)}
+
+def test_captcha_on_http_auto_upgrades_to_browser_before_solver(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, engine="auto", start_urls=[local_site.base + "/captcha"], start_page="detail")
+    browser = FakeEngine("browser", default=ok_result(local_site.routes["/p/1"]))
+    runner = make_runner(job, tmp_path, engine_factory=lambda n: browser if n == "browser" else HttpEngine(5))
+    solved = []
+    async def spy(*a):
+        solved.append(a)
+    runner._solver.solve = spy
+    res = asyncio.run(runner.run())
+    assert solved == [] and res.summary["escalations"] == 1 and [r["title"] for r in csv_rows(tmp_path)] == ["Ürün 1"]
+
+def test_captcha_on_browser_calls_solver(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, engine="browser", start_urls=[local_site.base + "/captcha"], start_page="detail")
+    browser = FakeEngine("browser", default=ok_result(local_site.routes["/captcha"]))
+    runner = make_runner(job, tmp_path, engine_factory=lambda n: browser)
+    calls = []; real = runner._solver.solve
+    async def spy(*a):
+        calls.append(a[0]); return await real(*a)
+    runner._solver.solve = spy
+    res = asyncio.run(runner.run())
+    assert len(calls) == 1 and len(browser.seen) == 1 and res.summary["pages"]["failed"] == 1 and errors(tmp_path)["captcha"] == "captcha_unsolved"

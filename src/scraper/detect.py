@@ -19,12 +19,13 @@ class Verdict:
     blocked: bool
     captcha: bool
     cloudflare: bool
-    gone: bool
+    gone: bool  # terminal HTTP error (404/410 and other non-block 4xx): fail at once, no retry
     reason: str
+    server_error: bool = False  # 5xx not in block_statuses: retried like a timeout
 
 
-def _verdict(reason: str, *, blocked=False, captcha=False, cloudflare=False, gone=False) -> Verdict:
-    return Verdict(blocked, captcha, cloudflare, gone, reason)
+def _verdict(reason: str, *, blocked=False, captcha=False, cloudflare=False, gone=False, server_error=False) -> Verdict:
+    return Verdict(blocked, captcha, cloudflare, gone, reason, server_error)
 
 
 def _matches(node: Any, rule: SelectorRule) -> bool:
@@ -33,30 +34,37 @@ def _matches(node: Any, rule: SelectorRule) -> bool:
 
 
 def detect(result: FetchResult, cfg: DetectConfig, expect: SelectorRule | None) -> Verdict:
-    html = result.html
-    if result.status in (404, 410):
-        return _verdict(f"http_{result.status}", gone=True)
-    if result.status in (403, 503) and (
+    html, status = result.html, result.status
+    if status in (404, 410):
+        return _verdict(f"http_{status}", gone=True)
+    if status in (403, 503) and (
         result.headers.get("cf-mitigated", "").lower() == "challenge"
         or "challenge-platform" in html or "Just a moment" in html
     ):
         return _verdict("cloudflare", blocked=True, captcha=True, cloudflare=True)
-    for m in CAPTCHA_MARKERS:
-        if m in html:
-            return _verdict(f"marker:{m}", blocked=True, captcha=True)
-    if result.status in cfg.block_statuses:
-        return _verdict(f"status:{result.status}", blocked=True)
+    short = len(html.encode("utf-8")) < cfg.min_body_bytes
+    missing = expect is not None and not _matches(result.response, expect)
+    if status >= 400 or short or missing:  # built-in markers also sit on normal pages (CF jsd script, reCAPTCHA forms)
+        for m in CAPTCHA_MARKERS:
+            if m in html:
+                return _verdict(f"marker:{m}", blocked=True, captcha=True)
+    if status in cfg.block_statuses:
+        return _verdict(f"status:{status}", blocked=True)
     for m in cfg.markers:
         if m in html:
             return _verdict(f"marker:{m}", blocked=True)
-    if len(html.encode("utf-8")) < cfg.min_body_bytes:
+    if status >= 500:
+        return _verdict(f"http_{status}", server_error=True)
+    if status >= 400:
+        return _verdict(f"http_{status}", gone=True)
+    if short:
         return _verdict("short_body", blocked=True)
-    if expect is not None and not _matches(result.response, expect):
+    if missing:
         return _verdict("expect_missing", blocked=True)
     return _verdict("ok")
 
 
-Failure = Literal["blocked", "cloudflare", "captcha", "timeout", "proxy_error", "network"]
+Failure = Literal["blocked", "cloudflare", "captcha", "timeout", "proxy_error", "network", "server_error"]
 
 
 @dataclass(frozen=True)
@@ -77,16 +85,16 @@ def plan_retry(attempts_made: int, failure: Failure, engine: Literal["http", "br
     delay = rng.uniform(0, min(retry.backoff_max, retry.backoff_base * 2 ** (attempts_made - 1)))
     can_upgrade = page_engine == "auto" and engine == "http"
     use_engine, change_proxy, call_solver = engine, False, False
-    if failure in ("timeout", "network", "proxy_error"):
+    if failure in ("timeout", "network", "proxy_error", "server_error"):
         change_proxy = True
     elif failure == "cloudflare":
         if can_upgrade:
             use_engine = "browser"
         else:
             change_proxy = True
-    elif failure == "captcha":
+    elif failure == "captcha" and not can_upgrade:  # spec §9: the solver comes after proxy change and upgrade
         call_solver = True
-    elif failure == "blocked":
+    elif failure in ("blocked", "captcha"):
         if has_proxies and attempts_made == 1:
             change_proxy = True
         else:
