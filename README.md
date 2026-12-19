@@ -55,7 +55,7 @@ Durdurma: Ctrl+C veya SIGTERM'de yeni sayfa alınmaz, uçuştaki sayfalar için 
 
 ## Görev dosyası (YAML) başvurusu
 
-Tam örnek: `jobs/example_job.yaml`. Özet:
+Adım adım anlatım, tarifler ve sık hatalar: [Görev dosyası yazma rehberi](docs/gorev-dosyasi-rehberi.md). Tam örnek: `jobs/example_job.yaml`. Özet:
 
 | Bölüm | Anlamı |
 |---|---|
