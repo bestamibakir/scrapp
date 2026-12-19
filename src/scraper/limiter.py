@@ -97,27 +97,44 @@ def parse_retry_after(value: str | None, now: datetime | None = None) -> float |
 
 
 class RobotsCache:
-    def __init__(self, fetch: Callable[[str], Awaitable[tuple[int, str]]], user_agent: str = "*") -> None:
+    def __init__(self, fetch: Callable[[str], Awaitable[tuple[int, str]]], user_agent: str = "*",
+                 attempts: int = 3, retry_delay: float = 1.0) -> None:
         self._fetch = fetch
         self._ua = user_agent
+        self._attempts, self._retry_delay = attempts, retry_delay
         self._rules: dict[str, Protego | None] = {}  # origin -> rules (None = allow all)
         self._delays: dict[str, float | None] = {}   # host -> crawl delay
         self._locks: dict[str, asyncio.Lock] = {}
+        self._unreachable: set[str] = set()
 
     async def _load(self, origin: str, host: str) -> None:
-        try:
-            status, text = await self._fetch(f"{origin}/robots.txt")
-        except Exception as exc:
-            status, text, err = 0, "", f"{type(exc).__name__}"
-        else:
-            err = f"HTTP {status}"
-        if status == 200:
-            rules = Protego.parse(text)
-            self._rules[origin] = rules
-            self._delays[host] = rules.crawl_delay(self._ua)
-        else:
-            log.warning("robots.txt alınamadı (%s): %s, tüm yollara izin veriliyor", origin, err)
-            self._rules[origin] = None
+        for attempt in range(self._attempts):
+            if attempt:
+                await asyncio.sleep(self._retry_delay * attempt)
+            try:
+                status, text = await self._fetch(f"{origin}/robots.txt")
+            except Exception as exc:  # the runner already reported the proxy; the next attempt picks again
+                status, text, err = 0, "", f"{type(exc).__name__}"
+            else:
+                err = f"HTTP {status}"
+            if status == 200:
+                rules = Protego.parse(text)
+                self._rules[origin] = rules
+                self._delays[host] = rules.crawl_delay(self._ua)
+                return
+            if not (status == 0 or status == 429 or status >= 500):
+                log.warning("robots.txt alınamadı (%s): %s, tüm yollara izin veriliyor", origin, err)
+                self._rules[origin] = None
+                return
+        # RFC 9309 2.3.1.4: unreachable because of server or network errors -> assume complete disallow
+        log.warning("robots.txt %d denemede alınamadı (%s): %s; bu sitenin sayfaları başarısız sayılıyor, "
+                    "--resume yeniden dener", self._attempts, origin, err)
+        self._rules[origin] = Protego.parse("User-agent: *\nDisallow: /\n")
+        self._unreachable.add(origin)
+
+    def unreachable(self, url: str) -> bool:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}" in self._unreachable
 
     async def allowed(self, url: str) -> bool:
         parts = urlsplit(url)

@@ -49,3 +49,29 @@ def test_robots_rules_cached_once():
 def test_robots_404_allows_all():
     async def fetch(u): return 404, ""
     assert asyncio.run(RobotsCache(fetch).allowed("https://e.com/private")) is True
+
+
+def test_robots_network_error_is_retried_then_rules_apply():
+    calls = []
+    async def fetch(u):
+        calls.append(u)
+        if len(calls) == 1:
+            raise RuntimeError("proxy down")
+        return 200, "User-agent: *\nDisallow: /private\n"
+    rc = RobotsCache(fetch, retry_delay=0)
+    assert asyncio.run(rc.allowed("https://e.com/private/x")) is False and asyncio.run(rc.allowed("https://e.com/ok")) is True
+    assert len(calls) == 2 and not rc.unreachable("https://e.com/ok")
+
+
+def test_robots_unreachable_disallows_all_after_retries():
+    # RFC 9309 2.3.1.4: server or network errors mean "assume complete disallow"; 429 counts as a server error
+    for fail in (RuntimeError("down"), (503, ""), (429, "")):
+        calls = []
+        async def fetch(u):
+            calls.append(u)
+            if isinstance(fail, Exception):
+                raise fail
+            return fail
+        rc = RobotsCache(fetch, retry_delay=0)
+        assert asyncio.run(rc.allowed("https://e.com/ok")) is False and rc.unreachable("https://e.com/ok"), fail
+        assert len(calls) == 3, fail

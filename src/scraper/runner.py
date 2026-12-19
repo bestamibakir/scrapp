@@ -318,9 +318,13 @@ class Runner:
 
     async def _fetch_robots(self, url: str) -> tuple[int, str]:
         domain = urlsplit(url).hostname or ""
-        engine = await self._engine("http")
-        res = await engine.fetch(FetchRequest(url, domain, proxy=await self.proxy.pick(domain), headers=self.job.headers,
-                                              timeout=self.job.timeout))
+        engine, proxy = await self._engine("http"), await self.proxy.pick(domain)
+        try:
+            res = await engine.fetch(FetchRequest(url, domain, proxy=proxy, headers=self.job.headers,
+                                                  timeout=self.job.timeout))
+        except FetchError as e:  # same rule as pages, so the robots retry gets another proxy or session id
+            self._report(proxy, "proxy_error" if e.kind == "proxy_error" else "timeout")
+            raise
         body = res.response.body  # not res.html: html_content wraps plain text in <html><body>, hiding the rules
         return res.status, body.decode("utf-8", "replace") if isinstance(body, bytes) else str(body)
 
@@ -337,6 +341,9 @@ class Runner:
         rule, domain = self.job.pages[row.page], urlsplit(row.url).hostname or ""
         if self._robots:
             if not await self._robots.allowed(row.url):
+                if self._robots.unreachable(row.url):  # not a "no": fail it so --resume tries again
+                    self._fail(row, "robots_unreachable")
+                    return
                 self.state.finish(row.fp, "skipped", "robots")
                 self.metrics.skip("robots")
                 return

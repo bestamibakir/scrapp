@@ -289,6 +289,8 @@ engelde ×2 (üst sınır 16), her başarılı istekte kademeli 1'e döner. 429 
 robots.txt (`protego`) alan adı başına bir kez HTTP motoruyla çekilir, önbelleğe alınır; izin yoksa URL `skipped`
 (sebep: robots); `Crawl-delay` varsa `min_delay` en az o olur. `robots_txt: false` ile kapanır.
 
+> Değişiklik notu (2026-12-19, gateway denemesinden sonra): robots.txt ağ hatası, 429 veya 5xx ile alınamazsa 3 kez denenir; başarısız istek proxy'ye bildirilir, böylece sonraki deneme başka proxy/oturum kullanır. Yine alınamazsa RFC 9309 §2.3.1.4'e göre site tamamen yasak sayılır; sayfalar `skipped` değil `failed` (`robots_unreachable`) olur ve `--resume` yeniden dener. 4xx (429 hariç) hâlâ "her yere izin" demektir.
+
 **ProxyManager:** kaynaklardan havuz yükler (liste/dosya/API/gateway; gateway kuralları bölüm 8). Seçim:
 `round_robin`, `random`, `sticky` (alan adı başına aynı proxy, soğuyana kadar). Statik adreslerde hata (403/429/503, timeout, proxy bağlantı hatası) → `cooldown × 2^(ardışık-1)`
 soğuma; `max_failures` ardışıkta kara liste. Başarı ardışık sayacı sıfırlar. Health check: aralıkla tüm proxy'lere

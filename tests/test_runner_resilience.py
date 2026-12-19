@@ -243,3 +243,27 @@ def test_json_fetch_log_has_masked_proxy_engine_and_extras(local_site, tmp_path)
     assert fetched and fetched[0]["proxy"] == "http://***:***@p1:1" and fetched[0]["engine"] == "http"
     assert fetched[0]["job"] == "local" and fetched[0]["url"].endswith("/p/1") and "http://***:***@p1:1" in fetched[0]["msg"]
     assert any("Could not resolve host" in ln["msg"] and ln["level"] == "INFO" for ln in lines) and "u:p@" not in text
+
+
+def test_robots_unreachable_fails_pages_and_resume_retries_them(local_site, tmp_path):
+    local_site.routes["/robots.txt"] = (503, {"Content-Type": "text/plain"}, b"")
+    job = local_job(local_site, tmp_path, robots_txt=True)
+    res = run(job, tmp_path)
+    assert res.summary["pages"]["ok"] == 0 and res.summary["pages"]["failed"] >= 1
+    assert {p for p, n in local_site.hits.items() if n} == {"/robots.txt"}
+    local_site.routes["/robots.txt"] = (200, {"Content-Type": "text/plain"}, b"User-agent: *\nDisallow: /private\n")
+    res = run(job, tmp_path, resume=True)
+    assert res.summary["pages"]["ok"] >= 1 and local_site.hits["/private/x"] == 0
+
+
+def test_robots_fetch_error_reports_the_proxy(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, robots_txt=True, start_urls=[local_site.base + "/p/1"], start_page="detail",
+                    **{"proxy.pool": "datacenter", "proxy.rotation": "sticky"})
+    http = FakeEngine("http", responses={"/robots.txt": [FetchError("proxy_error", "CONNECT 403"),
+                                                         ok_result(local_site.routes["/robots.txt"])],
+                                         "/p/1": [ok_result(local_site.routes["/p/1"])]})
+    settings = load_settings({"PROXIES_DATACENTER": "http://u:p@p1:1,http://u:p@p2:1"})
+    res = run(job, tmp_path, settings=settings, engine_factory=lambda n: http)
+    # sticky keeps p1 unless the failed robots fetch was reported
+    assert [r.proxy for r in http.seen if r.url.endswith("/robots.txt")] == ["http://u:p@p1:1", "http://u:p@p2:1"]
+    assert res.summary["pages"]["ok"] == 1

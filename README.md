@@ -42,7 +42,7 @@ scraper run GÖREV.yaml [--resume | --fresh] [--max-pages N] [--dry-run] [--log-
 ```
 
 - Bu görev için daha önce kaydedilmiş durum varsa `--resume` veya `--fresh` vermeniz zorunludur.
-- `--resume`: kaldığı yerden devam eder; CSV'ye mükerrer satır eklenmez. Görevdeki sütun kümesi değiştiyse `--resume` reddedilir. Başarısız sayfalar deneme hakları sıfırlanarak yeniden denenir (ör. site çöktüğü için düşen sayfalar ve arkalarındaki sayfalar); kalıcı sebepler yeniden denenmez: engel durumu olmayan 4xx (`http_404`, `http_401` …), robots.txt ve çözülemeyen CAPTCHA.
+- `--resume`: kaldığı yerden devam eder; CSV'ye mükerrer satır eklenmez. Görevdeki sütun kümesi değiştiyse `--resume` reddedilir. Başarısız sayfalar deneme hakları sıfırlanarak yeniden denenir (ör. site çöktüğü için düşen sayfalar ve arkalarındaki sayfalar); kalıcı sebepler yeniden denenmez: engel durumu olmayan 4xx (`http_404`, `http_401` …), robots.txt yasağı ve çözülemeyen CAPTCHA. robots.txt alınamadığı için düşen sayfalar (`robots_unreachable`) yeniden denenir.
 - `--fresh`: sıfırdan başlar. Eski CSV silinmez; yeni dosya yazılır (`local.csv` varsa `local_2.csv`).
 - `--max-pages N`: en fazla N sayfa getirir (deneme için).
 - `--dry-run`: CSV yazmadan ilk satırları tablo olarak gösterir.
@@ -64,7 +64,7 @@ Tam örnek: `jobs/example_job.yaml`. Özet:
 | `start_urls`, `start_page`, `allowed_domains` | Başlangıç adresleri, ilk sayfa türü, gezilebilecek alan adları |
 | `max_depth`, `concurrency`, `per_domain_concurrency`, `timeout` | Derinlik, eşzamanlılık, istek zaman aşımı |
 | `rate_limit` | `min_delay`, `jitter` (saniye, alan adı başına) |
-| `robots_txt`, `retry`, `headers`, `cookies` | robots.txt saygısı, üstel geri çekilmeli yeniden deneme, ek başlık/çerez |
+| `robots_txt`, `retry`, `headers`, `cookies` | robots.txt saygısı (ağ/sunucu hatasında 3 kez, her seferinde yeni proxy ile denenir; yine alınamazsa o sitenin sayfaları taranmaz, `robots_unreachable` ile başarısız sayılır), üstel geri çekilmeli yeniden deneme, ek başlık/çerez |
 | `proxy` | `pool` (`none`/`datacenter`/`isp`/`residential`), `rotation` (`round_robin`/`random`/`sticky`), `cooldown`, `max_failures`, `health_check` |
 | `browser` | `headless`, `max_tabs`, `recycle_after`, `block_resources`, `block_ads`, `blocked_domains`, `solve_cloudflare` |
 | `detect` | `block_statuses`, `min_body_bytes`, `markers`, `captcha_solver` (`none`/`manual`). `block_statuses` dışındaki 5xx yanıtlar bekleyip proxy değiştirerek yeniden denenir; diğer 4xx yanıtlar (`404`, `401` …) yeniden denenmeden başarısız sayılır |
