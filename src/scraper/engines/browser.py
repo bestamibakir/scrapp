@@ -57,18 +57,27 @@ class BrowserEngine(Engine):
         await self._open()
 
     async def _recycle(self) -> None:
-        n = self.cfg.max_tabs
-        for _ in range(n):  # drain: open pages finish first
-            await self._sem.acquire()
+        # Self-healing: any failure leaves _started unreset so the next fetch retries a clean reopen.
+        held = 0
         try:
-            saved = [] if self._rotation else await self._session.context.cookies()
-            await self._stack.aclose()
+            for _ in range(self.cfg.max_tabs):  # drain: open pages finish first
+                await self._sem.acquire()
+                held += 1
+            saved: list[dict] = []
+            if not self._rotation and self._session is not None:
+                with contextlib.suppress(Exception):
+                    saved = await self._session.context.cookies()
+            stack, self._stack, self._session = self._stack, None, None
+            if stack:
+                with contextlib.suppress(Exception):
+                    await stack.aclose()
             await self._open()
             if saved:
-                await self._session.context.add_cookies(saved)
+                with contextlib.suppress(Exception):
+                    await self._session.context.add_cookies(saved)
             self._started = 0
         finally:
-            for _ in range(n):
+            for _ in range(held):
                 self._sem.release()
 
     async def fetch(self, req: FetchRequest) -> FetchResult:
@@ -108,7 +117,11 @@ class BrowserEngine(Engine):
                     await self._recycle()
                 self._started += 1
             async with self._sem:
+                if self._session is None:
+                    raise FetchError("network", "browser session unavailable")
                 r = await self._session.fetch(req.url, **kwargs)
+        except FetchError:
+            raise
         except Exception as e:
             raise FetchError(classify_error(e, req.proxy), mask_secret(str(e))) from e
         return FetchResult(

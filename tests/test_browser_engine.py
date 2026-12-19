@@ -56,7 +56,13 @@ class FakeResp:
 class FakeSession:
     created = []
 
+    fail_next = False
+    delay = 0.01
+
     def __init__(self, **kwargs):
+        if FakeSession.fail_next:
+            FakeSession.fail_next = False
+            raise RuntimeError("launch failed")
         self.kwargs, self.closed = kwargs, False
         self.fetch_kwargs, self.pages = [], []
         self.context = FakeCtx()
@@ -68,6 +74,7 @@ class FakeSession:
 
     async def __aexit__(self, *a):
         self.closed = True
+        self.context = None  # like Scrapling's close()
 
     async def fetch(self, url, **kw):
         assert not self.closed
@@ -79,7 +86,7 @@ class FakeSession:
             self.pages.append(page)
             await kw["page_setup"](page)
             await kw["page_action"](page)
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(self.delay)
             return FakeResp(url)
         finally:
             self.active -= 1
@@ -125,6 +132,40 @@ def test_recycle_after_drains_and_restarts():
 def test_recycle_restores_cookies_in_persistent_mode():
     FakeSession.created.clear(); asyncio.run(run(engine(recycle_after=2, max_tabs=1), [req(i) for i in range(3)]))
     assert FakeSession.created[1].context.added and FakeSession.created[1].context.added[0][0]["name"] == "cf_clearance"
+
+
+def test_cancelled_recycle_drain_releases_permits():
+    FakeSession.created.clear()
+    async def go():
+        e = engine(recycle_after=1, max_tabs=2); await e.start()
+        try:
+            FakeSession.created[0].delay = 0.5
+            slow = asyncio.create_task(e.fetch(req(0)))
+            await asyncio.sleep(0.05)
+            with pytest.raises(asyncio.TimeoutError):
+                await asyncio.wait_for(e.fetch(req(1)), 0.2)  # recycling fetch, stuck draining
+            await slow
+            assert e._sem._value == 2
+            return await asyncio.wait_for(e.fetch(req(2)), 5)
+        finally:
+            await e.close()
+    assert asyncio.run(go()).status == 200
+
+
+def test_failed_reopen_recovers_on_next_fetch():
+    from scraper.engines.base import FetchError
+    FakeSession.created.clear()
+    async def go():
+        e = engine(recycle_after=1, max_tabs=1); await e.start()
+        try:
+            await e.fetch(req(0))
+            FakeSession.fail_next = True
+            with pytest.raises(FetchError):
+                await e.fetch(req(1))
+            return await asyncio.wait_for(e.fetch(req(2)), 5)
+        finally:
+            await e.close()
+    assert asyncio.run(go()).status == 200
 
 
 def test_page_setup_blocks_resource_types():
