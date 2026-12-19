@@ -1,0 +1,74 @@
+name: books
+engine: auto
+start_urls: ["https://books.toscrape.com/"]
+start_page: listing
+allowed_domains: [books.toscrape.com]
+max_depth: 5
+concurrency: 4
+per_domain_concurrency: 2
+rate_limit: { min_delay: 1.0, jitter: 0.5 }
+robots_txt: true
+retry: { max_attempts: 4, backoff_base: 1.0, backoff_max: 60 }
+timeout: 30
+headers: {}
+cookies: {}
+
+proxy:
+  pool: none
+  rotation: round_robin
+  cooldown: 60
+  max_failures: 5
+  health_check: { enabled: true, interval: 300, url: "https://www.gstatic.com/generate_204" }
+
+browser:
+  headless: true
+  max_tabs: 4
+  recycle_after: 150
+  block_resources: [image, media, font]
+  block_ads: true
+  blocked_domains: [google-analytics.com, doubleclick.net]
+  solve_cloudflare: auto
+
+detect:
+  block_statuses: [403, 429, 503]
+  min_body_bytes: 512
+  markers: []
+  captcha_solver: none
+
+pages:
+  listing:
+    items: null
+    follow:
+      - css: "article.product_pod h3 a::attr(href)"
+        page: detail
+        carry:
+          category: { css: "div.page-header h1::text" }
+    pagination:
+      type: next_link
+      css: "li.next a::attr(href)"
+      max_pages: 50
+  detail:
+    expect: { css: "div.product_main" }
+    items:
+      selector: null
+      fields:
+        title: { css: "div.product_main h1::text" }
+        price: { css: "p.price_color::text", regex: "([0-9.,]+)", type: float, decimal: ".", default: null }
+        stock: { xpath: "normalize-space(//p[contains(@class,'availability')])" }
+        tags: { css: "ul.breadcrumb li a::text", many: true }
+        description: { css: "#product_description + p", clean: [strip_html, collapse_ws] }
+
+output:
+  dir: output
+  filename: "{job}_{date}.csv"
+  encoding: utf-8-sig
+  delimiter: ";"
+  quoting: minimal
+  list_mode: join
+  join_sep: " | "
+  include_meta: true
+  rotate_rows: 100000
+  flush_rows: 50
+  flush_seconds: 5
+  escape_formulas: true
+  dedup_key: []
