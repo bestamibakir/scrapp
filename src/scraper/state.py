@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 import time
 from dataclasses import dataclass, field
@@ -120,6 +121,14 @@ class StateStore:
 
     def finish(self, fp: str, status: Literal["failed", "skipped"], reason: str) -> None:
         self._conn.execute("UPDATE requests SET status=?, error=?, updated_at=? WHERE fp=?", (status, reason, time.time(), fp))
+
+    def requeue_failed(self, block_statuses: Iterable[int]) -> int:
+        """Resume: failed rows get a fresh attempt budget unless the reason is terminal (non-block 4xx, robots, CAPTCHA)."""
+        blocks = {f"http_{n}" for n in block_statuses}
+        fps = [(fp,) for fp, err in self._conn.execute("SELECT fp, error FROM requests WHERE status='failed'")
+               if not (err in ("robots", "captcha_unsolved") or (re.fullmatch(r"http_4\d\d", err or "") and err not in blocks))]
+        self._conn.executemany("UPDATE requests SET status='pending', attempts=0, next_try_at=0 WHERE fp=?", fps)
+        return len(fps)
 
     def reset_in_progress(self) -> int:
         return self._conn.execute("UPDATE requests SET status='pending' WHERE status='in_progress'").rowcount

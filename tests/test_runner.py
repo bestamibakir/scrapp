@@ -1,13 +1,14 @@
 import asyncio
 import csv
+import json
 
 import pytest
 
-from scraper.config import load_settings
+from scraper.config import ConfigError, load_settings
 from scraper.engines import create_engine
 from scraper.runner import RunOptions, Runner, SchemaChangedError, StateExistsError
 from scraper.state import StateStore
-from conftest import local_job
+from conftest import _HTML, _page, _product, local_job
 
 EXPECTED = {"Ürün 1", "Ürün 2", "Ürün 3", "Ürün 4", "Gizli"}   # robots kapalıyken /private/x de taranır
 
@@ -139,3 +140,39 @@ def test_refused_run_never_calls_proxy_provider(local_site, tmp_path, monkeypatc
     settings = load_settings({"PROXIES_DATACENTER": "api:http://127.0.0.1:9/list"})
     with pytest.raises(StateExistsError): run(local_job(local_site, tmp_path, **{"proxy.pool": "datacenter"}), tmp_path, settings=settings)
     assert calls == []
+
+
+def test_resume_retries_failed_pages_but_not_terminal_ones(local_site, tmp_path):
+    local_site.fail_counts["/page/2"] = 99; local_site.routes["/p/1"] = (401, _HTML, _page("<h1>giriş</h1>"))
+    job = local_job(local_site, tmp_path)
+    assert run(job, tmp_path).summary["pages"]["failed"] == 2 and local_site.hits["/p/4"] == 0   # /page/2 + /p/1
+    local_site.fail_counts.clear()
+    res = run(job, tmp_path, resume=True)
+    assert local_site.hits["/page/2"] == 4 and local_site.hits["/p/4"] == 1 and local_site.hits["/p/1"] == 1
+    assert "Ürün 4" in {r["title"] for r in csv_rows(tmp_path)} and res.summary["pages"]["failed"] == 1   # the 404 /p/5
+
+@pytest.mark.parametrize("env", [{}, {"PROXIES_RESIDENTAIL": "http://p1:1"}, {"PROXIES_RESIDENTIAL": "api:http://127.0.0.1:9/list"}])
+def test_empty_proxy_pool_is_a_config_error_and_leaves_no_state(local_site, tmp_path, monkeypatch, env):
+    monkeypatch.setattr("scraper.proxy._fetch_text", lambda url: "")   # the provider answers with nothing
+    job = local_job(local_site, tmp_path, **{"proxy.pool": "residential"})
+    with pytest.raises(ConfigError, match="PROXIES_RESIDENTIAL"): run(job, tmp_path, settings=load_settings(env))
+    assert not (tmp_path / "state").exists()
+    run(local_job(local_site, tmp_path), tmp_path)   # the next run is not refused with StateExistsError
+
+def test_csv_paths_are_relative_and_resume_follows_the_output_dir(local_site, tmp_path):
+    run(local_job(local_site, tmp_path), tmp_path, max_pages=2)
+    s = StateStore(tmp_path / "state" / "local.sqlite"); stored = json.loads(s.get_run("csv_paths")); s.close()
+    assert stored == ["local.csv"]
+    (tmp_path / "output").rename(tmp_path / "moved")   # e.g. state/ and output/ carried from Docker to a local run
+    run(local_job(local_site, tmp_path, **{"output.dir": str(tmp_path / "moved")}), tmp_path, resume=True)
+    assert [p.name for p in (tmp_path / "moved").glob("*.csv")] == ["local.csv"]
+    with open(tmp_path / "moved" / "local.csv", encoding="utf-8-sig", newline="") as f:
+        titles = [r["title"] for r in csv.DictReader(f, delimiter=";")]
+    assert set(titles) >= EXPECTED and len(titles) == len(set(titles))
+
+def test_resume_accepts_absolute_csv_paths_of_older_runs(local_site, tmp_path):
+    job = local_job(local_site, tmp_path); run(job, tmp_path, max_pages=2)
+    s = StateStore(tmp_path / "state" / "local.sqlite")
+    s.set_run("csv_paths", json.dumps([str((tmp_path / "output" / "local.csv").resolve())])); s.close()
+    run(job, tmp_path, resume=True); titles = [r["title"] for r in csv_rows(tmp_path)]
+    assert set(titles) >= EXPECTED and len(titles) == len(set(titles)) and len(list((tmp_path / "output").glob("*.csv"))) == 1

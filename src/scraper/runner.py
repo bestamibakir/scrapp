@@ -26,7 +26,7 @@ from scraper.extract import extract_items
 from scraper.limiter import DomainLimiter, RobotsCache, parse_retry_after
 from scraper.log import mask_secret, setup_logging
 from scraper.metrics import Metrics
-from scraper.paginate import build_page_action, follow_links, next_page_url
+from scraper.paginate import action_seconds, build_page_action, follow_links, next_page_url
 from scraper.proxy import Outcome, build_proxy_manager, http_probe, parse_sources
 from scraper.state import Completion, NewRequest, RequestRow, StateStore
 
@@ -169,23 +169,30 @@ class Runner:
         resuming = state_path.exists()
         if resuming and not opts.resume:
             raise StateExistsError(state_path)
+        if not resuming:  # before the SQLite file exists: a failed build leaves no state behind
+            self.proxy = build_proxy_manager(job.proxy, self.settings, self.base_dir)
         opts.log_dir.mkdir(parents=True, exist_ok=True)
         log_file = opts.log_dir / f"{job.name}_{datetime.now().strftime('%Y-%m-%d')}.log"
         setup_logging(self.settings.log_level, self.settings.log_format, log_file)
         self.state = StateStore(state_path)
         paths: list[Path] = []
+        out_dir = Path(self._out_cfg.dir)
         if resuming:
             if self.state.get_run("schema_hash") not in (None, job.schema_hash()):
                 raise SchemaChangedError("Görevin sütunları/çıktı biçimi değişmiş; --resume yapılamaz (--fresh kullanın)")
-            paths = [Path(p) for p in json.loads(self.state.get_run("csv_paths") or "[]")]
+            # relative to the current output dir; absolute paths of older runs stay absolute under `/`
+            paths = [out_dir / p for p in json.loads(self.state.get_run("csv_paths") or "[]")]
             self.state.merge_seen(recover_csv(paths, self._columns, self._out_cfg))
             self.state.reset_in_progress()
-        # built after the state checks: a refused run never calls a proxy provider
-        self.proxy = build_proxy_manager(job.proxy, self.settings, self.base_dir)
+            self.state.requeue_failed(job.detect.block_statuses)
+            # built after the state checks: a refused run never calls a proxy provider
+            self.proxy = build_proxy_manager(job.proxy, self.settings, self.base_dir)
         self.exporter = CsvExporter(self._out_cfg, self._columns, job.name, paths)
         self.exporter.open(resume=resuming)
         self.state.set_run("schema_hash", job.schema_hash())
-        self.state.set_run("csv_paths", json.dumps([str(p.resolve()) for p in self.exporter.paths], ensure_ascii=False))
+        out = out_dir.resolve()  # relative paths keep state/ and output/ portable between Docker and a local run
+        rel = [p.relative_to(out).as_posix() if p.is_relative_to(out) else str(p) for p in map(Path.resolve, self.exporter.paths)]
+        self.state.set_run("csv_paths", json.dumps(rel, ensure_ascii=False))
         self.state.set_run("started_at", self.metrics.started_at)
 
     async def _close(self) -> None:
@@ -347,19 +354,23 @@ class Runner:
             timeout=self.job.timeout, page_action=build_page_action(rule.actions, pag),
             wait_for=pag.item_selector if pag and pag.type == "infinite_scroll" else None, solve_cloudflare=solve,
         )
+        limit = (_SOLVE_LIMIT if solve else self.job.timeout * 2) + action_seconds(rule.actions, pag)
+        masked = mask_secret(proxy or "-")
+        extra = {"job": self.job.name, "url": row.url, "engine": engine.name, "proxy": masked, "attempt": row.attempts + 1}
         t0 = time.monotonic()
         try:
             async with self.limiter.slot(domain):
-                res = await asyncio.wait_for(engine.fetch(req), _SOLVE_LIMIT if solve else self.job.timeout * 2)
+                res = await asyncio.wait_for(engine.fetch(req), limit)
         except (FetchError, TimeoutError) as e:
             failure = e.kind if isinstance(e, FetchError) else "timeout"
+            log.info("%s -> %s: %s (%s, %s)", row.url, failure, mask_secret(str(e)), engine.name, masked, extra=extra)
             # a network error counts like a timeout: it cools a static proxy and spares a gateway
             self._report(proxy, "proxy_error" if failure == "proxy_error" else "timeout")
             await self._retry(row, failure, failure, name, page_engine, "")
             return
         self.metrics.status(res.status)
         self.metrics.page_time(time.monotonic() - t0)
-        log.info("%s -> %d (%s)", row.url, res.status, engine.name)
+        log.info("%s -> %d (%s, %s)", row.url, res.status, engine.name, masked, extra=extra)
         verdict = detect(res, self.job.detect, rule.expect)
         if verdict.gone:
             self._report(proxy, "ok")  # the proxy worked; the page is gone
@@ -417,7 +428,7 @@ class Runner:
         links = follow_links(node, rule, res.url)
         children = [NewRequest(link.url, link.page, row.depth + 1, {"pidx": 0, "carry": {**carry, **link.carry}})
                     for link in links if row.depth + 1 <= self.job.max_depth and self._allowed(link.url)]
-        if nxt := next_page_url(node, rule.pagination, res.url, pidx, bool(rows or links)):
+        if (nxt := next_page_url(node, rule.pagination, res.url, pidx, bool(rows or links))) and self._allowed(nxt):
             children.append(NewRequest(nxt, row.page, row.depth, {"pidx": pidx + 1, "carry": carry}))
         fresh, keys = self._dedup(rows)
         self.metrics.count("pages_ok")

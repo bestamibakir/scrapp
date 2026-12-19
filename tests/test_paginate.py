@@ -3,7 +3,7 @@ import asyncio
 from scrapling.parser import Selector
 
 from scraper.config import Action, FieldRule, FollowRule, PageRule, Pagination, ScrollAction
-from scraper.paginate import build_page_action, follow_links, next_page_url
+from scraper.paginate import action_seconds, build_page_action, follow_links, next_page_url
 
 
 class FakeLocator:
@@ -83,3 +83,10 @@ def test_infinite_scroll_stops_when_stable_or_capped():
     assert pg.calls.count(("evaluate",)) == 3
 
 def test_no_actions_returns_none(): assert build_page_action([], Pagination(type="next_link", css="a")) is None
+
+
+def test_action_seconds_counts_scrolls_and_waits():
+    pag = Pagination(type="infinite_scroll", item_selector=".q", max_scrolls=10, wait_ms=500)
+    acts = [Action(scroll=ScrollAction(times=3, wait_ms=200)), Action(wait_ms=1500), Action(click="a"), Action(wait_for="b")]
+    assert action_seconds(acts, pag) == 5 + 0.6 + 1.5
+    assert action_seconds([], None) == 0 and action_seconds([], Pagination(type="query_param")) == 0

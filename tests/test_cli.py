@@ -6,6 +6,7 @@ import yaml
 from conftest import local_job
 
 from scraper.cli import main
+from scraper.config import load_settings
 
 
 def write_job(local_site, tmp_path):
@@ -42,3 +43,11 @@ def test_resume_and_fresh_are_exclusive(tmp_path):
 
 def test_python_m_scraper_help():
     assert subprocess.run([sys.executable, "-m", "scraper", "--help"], capture_output=True).returncode == 0
+
+
+def test_empty_proxy_pool_exit_2(local_site, tmp_path, monkeypatch, capsys):
+    monkeypatch.chdir(tmp_path); monkeypatch.setattr("scraper.cli.load_settings", lambda: load_settings({}))
+    p = tmp_path / "job.yaml"
+    job = local_job(local_site, tmp_path, **{"proxy.pool": "isp"}).model_dump(mode="json")
+    p.write_text(yaml.safe_dump(job, allow_unicode=True), encoding="utf-8")
+    assert main(["run", str(p)]) == 2 and "PROXIES_ISP" in capsys.readouterr().err and not (tmp_path / "state").exists()

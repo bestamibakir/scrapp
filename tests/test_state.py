@@ -64,3 +64,15 @@ def test_updated_at_is_wall_clock_float():
     s.reschedule(b.fp, 1, 0, None, {}, "e"); stamp(b.fp)
     s.finish(c.fp, "failed", "x"); stamp(c.fp)
     s.close()
+
+
+def test_requeue_failed_keeps_terminal_reasons():
+    s = StateStore(":memory:"); reasons = ["status:403", "http_500", "timeout", "http_404", "http_401", "captcha_unsolved", "http_403"]
+    s.add([NewRequest(f"https://e.com/{i}", "d", 0) for i in range(len(reasons))])
+    for r in reasons:
+        row = s.claim_next(0); s.reschedule(row.fp, 3, 0, "browser", {}, r); row = s.claim_next(0); s.finish(row.fp, "failed", r)
+    assert s.requeue_failed([403, 429, 503]) == 4   # status:403, http_500, timeout and http_403 (a block status) come back
+    back = {r[0]: r[1:] for r in s._conn.execute("SELECT error, status, attempts, next_try_at FROM requests")}
+    assert back["http_500"] == ("pending", 0, 0)
+    assert {e for e, (st, *_) in back.items() if st == "failed"} == {"http_404", "http_401", "captcha_unsolved"}
+    s.close()

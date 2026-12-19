@@ -49,7 +49,7 @@ class _JsonFormatter(logging.Formatter):
                 data[key] = getattr(record, key)
         if record.exc_info:
             data["exc"] = mask_secret(self.formatException(record.exc_info))
-        return json.dumps(data, ensure_ascii=False)
+        return json.dumps(data, ensure_ascii=False, default=str)
 
 
 def setup_logging(level: str, fmt: Literal["text", "json"], log_file: Path | None) -> logging.Logger:

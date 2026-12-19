@@ -223,3 +223,23 @@ def test_captcha_on_browser_calls_solver(local_site, tmp_path):
     runner._solver.solve = spy
     res = asyncio.run(runner.run())
     assert len(calls) == 1 and len(browser.seen) == 1 and res.summary["pages"]["failed"] == 1 and errors(tmp_path)["captcha"] == "captcha_unsolved"
+
+
+def test_next_page_outside_allowed_domains_is_not_queued(local_site, tmp_path):
+    listing = result(200, _page('<ul><li class="next"><a href="http://other.invalid/page/2">2</a></li></ul>').decode("utf-8"))
+    http = FakeEngine("http", responses={"/": [listing]})
+    run(local_job(local_site, tmp_path), tmp_path, engine_factory=lambda n: http)
+    assert [urlsplit(r.url).hostname for r in http.seen] == ["127.0.0.1"]
+
+def test_json_fetch_log_has_masked_proxy_engine_and_extras(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, start_urls=[local_site.base + "/p/1"], start_page="detail", **{"proxy.pool": "datacenter", "proxy.cooldown": 0})
+    http = FakeEngine("http", responses={"/p/1": [FetchError("network", "Could not resolve host via http://u:p@p1:1"),
+                                                  ok_result(local_site.routes["/p/1"])]})
+    settings = load_settings({"PROXIES_DATACENTER": "http://u:p@p1:1", "LOG_FORMAT": "json"})
+    run(job, tmp_path, settings=settings, engine_factory=lambda n: http)
+    text = "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "logs").glob("*.log"))
+    lines = [json.loads(ln) for ln in text.splitlines()]
+    fetched = [ln for ln in lines if ln.get("attempt") == 2 and "-> 200" in ln["msg"]]
+    assert fetched and fetched[0]["proxy"] == "http://***:***@p1:1" and fetched[0]["engine"] == "http"
+    assert fetched[0]["job"] == "local" and fetched[0]["url"].endswith("/p/1") and "http://***:***@p1:1" in fetched[0]["msg"]
+    assert any("Could not resolve host" in ln["msg"] and ln["level"] == "INFO" for ln in lines) and "u:p@" not in text

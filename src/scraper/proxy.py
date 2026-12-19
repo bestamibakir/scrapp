@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from scraper.config import ProxyConfig, Settings
+from scraper.config import ConfigError, ProxyConfig, Settings
 from scraper.log import mask_secret
 
 Outcome = Literal["ok", "blocked", "timeout", "proxy_error"]
@@ -191,6 +191,10 @@ class ProxyManager:
 
 def build_proxy_manager(cfg: ProxyConfig, settings: Settings, base_dir: Path) -> ProxyManager:
     entries = [] if cfg.pool == "none" else parse_sources(settings.proxies.get(cfg.pool, ""), base_dir)
+    if cfg.pool != "none" and not entries:  # an empty pool would silently fall back to direct connections
+        var = f"PROXIES_{cfg.pool.upper()}"
+        raise ConfigError(f"proxy.pool: '{cfg.pool}' seçili ama proxy adresi yok: {var} tanımsız, yanlış yazılmış "
+                          f"ya da kaynağı boş liste döndü (.env dosyasını kontrol edin)")
     return ProxyManager(entries, cfg.rotation, cfg.cooldown, cfg.max_failures)
 
 

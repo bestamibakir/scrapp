@@ -67,6 +67,14 @@ def next_page_url(node: Selector, pagination: Pagination | None, current_url: st
     return None
 
 
+def action_seconds(actions: list[Action], pagination: Pagination | None) -> float:
+    """Longest time the page actions and infinite scroll wait; added to the runner's outer fetch limit."""
+    ms = sum(a.scroll.times * a.scroll.wait_ms if a.scroll else a.wait_ms or 0 for a in actions)
+    if pagination is not None and pagination.type == "infinite_scroll":
+        ms += pagination.max_scrolls * pagination.wait_ms
+    return ms / 1000
+
+
 def build_page_action(actions: list[Action], pagination: Pagination | None) -> Callable[[Any], Awaitable[None]] | None:
     scrolling = pagination is not None and pagination.type == "infinite_scroll"
     if not actions and not scrolling:
