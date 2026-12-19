@@ -4,6 +4,7 @@ start_urls: ["https://www.scrapingcourse.com/cloudflare-challenge"]
 start_page: challenge
 pages:
   challenge:
+    expect: {css: "#challenge-title"}
     items:
       fields:
         heading: {css: "h2::text"}

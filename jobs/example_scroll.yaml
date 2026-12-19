@@ -4,6 +4,7 @@ start_urls: ["https://quotes.toscrape.com/scroll"]
 start_page: quotes
 pages:
   quotes:
+    expect: {css: ".quote"}
     pagination: {type: infinite_scroll, item_selector: ".quote", max_scrolls: 30, wait_ms: 1200}
     items:
       selector: {css: ".quote"}

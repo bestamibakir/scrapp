@@ -37,6 +37,7 @@ detect:
 
 pages:
   listing:
+    expect: { css: "article.product_pod" }
     items: null
     follow:
       - css: "article.product_pod h3 a::attr(href)"
