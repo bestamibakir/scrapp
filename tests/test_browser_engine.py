@@ -65,7 +65,7 @@ class FakeSession:
             raise RuntimeError("launch failed")
         self.kwargs, self.closed = kwargs, False
         self.fetch_kwargs, self.pages = [], []
-        self.context = FakeCtx()
+        self.context = self.ctx = FakeCtx()
         self.active = self.peak = 0
         FakeSession.created.append(self)
 
@@ -131,7 +131,7 @@ def test_recycle_after_drains_and_restarts():
 
 def test_recycle_restores_cookies_in_persistent_mode():
     FakeSession.created.clear(); asyncio.run(run(engine(recycle_after=2, max_tabs=1), [req(i) for i in range(3)]))
-    assert FakeSession.created[1].context.added and FakeSession.created[1].context.added[0][0]["name"] == "cf_clearance"
+    assert FakeSession.created[1].ctx.added and FakeSession.created[1].ctx.added[0][0]["name"] == "cf_clearance"
 
 
 def test_cancelled_recycle_drain_releases_permits():
