@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -64,6 +65,16 @@ class FieldRule(_Model):
     default: Any = None
     required: bool = False
 
+    @field_validator("regex")
+    @classmethod
+    def _regex_ok(cls, v):
+        if v is not None:
+            try:
+                re.compile(v)
+            except re.error as e:
+                raise ValueError(f"geçersiz düzenli ifade: {e}") from None
+        return v
+
     @model_validator(mode="after")
     def _sources(self):
         if self.css is not None and self.xpath is not None:
@@ -95,14 +106,14 @@ class Pagination(_Model):
     css: str | None = None
     xpath: str | None = None
     # spec section 7 writes `max` for query_param
-    max_pages: int = Field(50, validation_alias=AliasChoices("max_pages", "max"))
+    max_pages: int = Field(50, ge=1, validation_alias=AliasChoices("max_pages", "max"))
     param: str = "page"
     start: int = 1
     step: int = 1
     stop_when_empty: bool = True
     item_selector: str | None = None
-    max_scrolls: int = 30
-    wait_ms: int = 1000
+    max_scrolls: int = Field(30, ge=1)
+    wait_ms: int = Field(1000, ge=0)
 
     @model_validator(mode="after")
     def _required(self):
@@ -115,14 +126,14 @@ class Pagination(_Model):
 
 class ScrollAction(_Model):
     times: int = 1
-    wait_ms: int = 1000
+    wait_ms: int = Field(1000, ge=0)
 
 
 class Action(_Model):
     scroll: ScrollAction | None = None
     click: str | None = None
     wait_for: str | None = None
-    wait_ms: int | None = None
+    wait_ms: int | None = Field(None, ge=0)
 
     @model_validator(mode="after")
     def _one(self):
@@ -142,19 +153,19 @@ class PageRule(_Model):
 
 
 class RateLimit(_Model):
-    min_delay: float = 1.0
-    jitter: float = 0.5
+    min_delay: float = Field(1.0, ge=0)
+    jitter: float = Field(0.5, ge=0)
 
 
 class RetryConfig(_Model):
-    max_attempts: int = 4
-    backoff_base: float = 1.0
-    backoff_max: float = 60.0
+    max_attempts: int = Field(4, ge=1)
+    backoff_base: float = Field(1.0, ge=0)
+    backoff_max: float = Field(60.0, ge=0)
 
 
 class HealthCheck(_Model):
     enabled: bool = True
-    interval: float = 300
+    interval: float = Field(300, gt=0)
     url: str = "https://www.gstatic.com/generate_204"
 
 
@@ -168,8 +179,8 @@ class ProxyConfig(_Model):
 
 class BrowserConfig(_Model):
     headless: bool = True
-    max_tabs: int = 4
-    recycle_after: int = 150
+    max_tabs: int = Field(4, ge=1)
+    recycle_after: int = Field(150, ge=1)
     block_resources: list[str] = ["image", "media", "font"]
     block_ads: bool = True
     blocked_domains: list[str] = ["google-analytics.com", "doubleclick.net"]
@@ -199,9 +210,9 @@ class OutputConfig(_Model):
     list_mode: Literal["join", "json"] = "join"
     join_sep: str = " | "
     include_meta: bool = True
-    rotate_rows: int = 100000
-    flush_rows: int = 50
-    flush_seconds: float = 5
+    rotate_rows: int = Field(100000, ge=0)  # 0: no rotation
+    flush_rows: int = Field(50, ge=1)
+    flush_seconds: float = Field(5, ge=0)
     escape_formulas: bool = True
     dedup_key: list[str] = []
 
@@ -213,12 +224,12 @@ class JobConfig(_Model):
     start_page: str
     allowed_domains: list[str] = []
     max_depth: int = 5
-    concurrency: int = 4
-    per_domain_concurrency: int = 2
+    concurrency: int = Field(4, ge=1)
+    per_domain_concurrency: int = Field(2, ge=1)
     rate_limit: RateLimit = RateLimit()
     robots_txt: bool = True
     retry: RetryConfig = RetryConfig()
-    timeout: float = 30
+    timeout: float = Field(30, gt=0)
     headers: dict[str, str] = {}
     cookies: dict[str, str] = {}
     proxy: ProxyConfig = ProxyConfig()
@@ -275,12 +286,21 @@ class JobConfig(_Model):
         return eng  # type: ignore[return-value]  # scrapy/crawl4ai rejected at validation
 
     def domains(self) -> list[str]:
-        return self.allowed_domains or [urlparse(u).hostname or "" for u in self.start_urls]
+        return [d.lower() for d in self.allowed_domains] or [urlparse(u).hostname or "" for u in self.start_urls]
 
     def schema_hash(self) -> str:
         o = self.output
         payload = {"columns": self.columns(), "dedup_key": o.dedup_key, "delimiter": o.delimiter, "encoding": o.encoding}
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _invalid(title: str, e: ValidationError) -> ConfigError:
+    lines = [title]
+    for err in e.errors():
+        loc = ".".join(str(p) for p in err["loc"])
+        msg = err["msg"].removeprefix("Value error, ")
+        lines.append(f"  - {loc}: {msg}" if loc else f"  - {msg}")
+    return ConfigError("\n".join(lines))
 
 
 def load_job(path: Path) -> JobConfig:
@@ -291,19 +311,16 @@ def load_job(path: Path) -> JobConfig:
             raise ConfigError(f"Görev dosyası geçersiz: {path}\n  - dosya bir YAML eşlemesi olmalı")
         return JobConfig.model_validate(data)
     except ValidationError as e:
-        lines = [f"Görev dosyası geçersiz: {path}"]
-        for err in e.errors():
-            loc = ".".join(str(p) for p in err["loc"])
-            msg = err["msg"].removeprefix("Value error, ")
-            lines.append(f"  - {loc}: {msg}" if loc else f"  - {msg}")
-        raise ConfigError("\n".join(lines)) from None
+        raise _invalid(f"Görev dosyası geçersiz: {path}", e) from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"Görev dosyası geçersiz: {path}\n  - dosya UTF-8 olmalı (ör. Not Defteri'nde UTF-8 olarak kaydedin)") from None
     except (yaml.YAMLError, OSError) as e:
         raise ConfigError(f"Görev dosyası geçersiz: {path}\n  - {e}") from None
 
 
 class Settings(BaseModel):
     proxies: dict[str, str] = {}
-    proxy_api_refresh: float = 600
+    proxy_api_refresh: float = Field(600, gt=0)
     log_level: str = "INFO"
     log_format: Literal["text", "json"] = "text"
 
@@ -318,4 +335,7 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     for field, var in (("proxy_api_refresh", "PROXY_API_REFRESH"), ("log_level", "LOG_LEVEL"), ("log_format", "LOG_FORMAT")):
         if env.get(var):
             kw[field] = env[var]
-    return Settings(**kw)
+    try:
+        return Settings(**kw)
+    except ValidationError as e:
+        raise _invalid("Ortam ayarları geçersiz (.env / ortam değişkenleri)", e) from None

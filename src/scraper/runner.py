@@ -208,11 +208,11 @@ class Runner:
                 if res is not None:
                     with contextlib.suppress(Exception):
                         res.close()
-            logger = logging.getLogger("scraper")
-            for h in [h for h in logger.handlers if isinstance(h, logging.FileHandler)]:
-                logger.removeHandler(h)
-                with contextlib.suppress(Exception):
-                    h.close()
+            for logger in map(logging.getLogger, ("scraper", "scrapling")):
+                for h in [h for h in logger.handlers if isinstance(h, logging.FileHandler)]:
+                    logger.removeHandler(h)
+                    with contextlib.suppress(Exception):
+                        h.close()
 
     # --- crawl loop ---
 

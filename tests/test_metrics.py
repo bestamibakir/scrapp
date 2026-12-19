@@ -16,3 +16,9 @@ def test_empty_run_and_keys():
     assert s["page_time_s"] == {"avg": 0, "p50": 0, "p95": 0} and s["pages"] == {"ok": 0, "failed": 0, "skipped": {}}
     assert all(k in s for k in ("blocked", "captcha", "cloudflare", "escalations", "retries")) and s["items"]["duplicate"] == 0
     assert "Proxy hata oranı: -" in render_table(s)
+
+
+def test_table_shows_statuses_retries_and_escalations():
+    m = Metrics("j"); m.status(200); m.status(200); m.status(503); m.count("retries", 3); m.count("escalations")
+    t = render_table(m.summary([]))
+    assert "Durum kodları: 200: 2, 503: 1" in t and "Yeniden deneme / motor yükseltme: 3 / 1" in t

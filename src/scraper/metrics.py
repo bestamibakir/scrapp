@@ -55,6 +55,7 @@ class Metrics:
 def render_table(s: dict) -> str:
     p, i, pt = s["pages"], s["items"], s["page_time_s"]
     proxies = ", ".join(f"{x['proxy']} %{round(x['error_rate'] * 100)}" for x in s["proxies"]) or "-"
+    statuses = ", ".join(f"{k}: {v}" for k, v in sorted(s["statuses"].items())) or "-"
     return "\n".join([
         f"Özet: {s['job']} ({s['duration_s']} sn)",
         f"Başarılı sayfa: {p['ok']}",
@@ -62,7 +63,9 @@ def render_table(s: dict) -> str:
         f"Atlanan sayfa: {sum(p['skipped'].values())}",
         f"Yazılan satır: {i['written']}",
         f"Tekrar (atlandı): {i['duplicate']}",
+        f"Durum kodları: {statuses}",
         f"Engel / CAPTCHA / Cloudflare: {s['blocked']} / {s['captcha']} / {s['cloudflare']}",
+        f"Yeniden deneme / motor yükseltme: {s['retries']} / {s['escalations']}",
         f"Sayfa süresi ort/p50/p95: {pt['avg']:.2f} / {pt['p50']:.2f} / {pt['p95']:.2f}",
         f"Proxy hata oranı: {proxies}",
     ])

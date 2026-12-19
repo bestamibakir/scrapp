@@ -97,3 +97,9 @@ def test_huge_field_recovers_and_resumes(tmp_path):
 def test_console_flush_due_when_buffered():
     e = ConsoleExporter(COLS, io.StringIO()); assert not e.flush_due()
     e.write(rows("A")); assert e.flush_due()
+
+
+def test_row_key_falls_back_to_the_row_when_every_key_field_is_empty():
+    a = {"title": "", "tags": "x", "_url": "u", "_scraped_at": "t1"}
+    assert row_key(a, ["title"]) != row_key(dict(a, tags="y"), ["title"])   # distinct rows are not dropped as duplicates
+    assert row_key(a, ["title"]) == row_key(dict(a, _scraped_at="t2"), ["title"])   # a re-scrape after a crash still dedups

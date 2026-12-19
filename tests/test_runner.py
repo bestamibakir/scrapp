@@ -1,6 +1,7 @@
 import asyncio
 import csv
 import json
+import logging
 
 import pytest
 
@@ -176,3 +177,19 @@ def test_resume_accepts_absolute_csv_paths_of_older_runs(local_site, tmp_path):
     s.set_run("csv_paths", json.dumps([str((tmp_path / "output" / "local.csv").resolve())])); s.close()
     run(job, tmp_path, resume=True); titles = [r["title"] for r in csv_rows(tmp_path)]
     assert set(titles) >= EXPECTED and len(titles) == len(set(titles)) and len(list((tmp_path / "output").glob("*.csv"))) == 1
+
+
+def test_regex_alternation_without_group_match_does_not_crash(local_site, tmp_path):
+    job = local_job(local_site, tmp_path, **{"pages.detail.items.fields.price": {"css": "p.price::text", "regex": r"([0-9.,]+) TL|Tükendi"}})
+    local_site.routes["/p/2"] = (200, _HTML, _page('<div class="product"><h1>Ürün 2</h1><p class="price">Tükendi</p></div>'))
+    run(job, tmp_path); rows = {r["title"]: r["price"] for r in csv_rows(tmp_path)}
+    assert rows["Ürün 2"] == "" and rows["Ürün 1"] == "1.234,51"
+
+def test_allowed_host_check_is_case_insensitive(local_site, tmp_path):
+    r = make_runner(local_job(local_site, tmp_path, allowed_domains=["Example.COM"]), tmp_path)
+    assert r._allowed("http://SHOP.example.com/x") and r._allowed("http://example.com/") and not r._allowed("http://other.com/")
+
+
+def test_run_closes_log_files_on_both_loggers(local_site, tmp_path):
+    run(local_job(local_site, tmp_path), tmp_path)
+    assert not [h for n in ("scraper", "scrapling") for h in logging.getLogger(n).handlers if isinstance(h, logging.FileHandler)]

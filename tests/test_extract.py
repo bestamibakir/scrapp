@@ -65,3 +65,6 @@ def test_single_value_ignores_bad_later_matches():
     assert v(css="ul.t li::text", type="int", many=False).ok is False  # a is bad
     n = Selector(content="<ul><li>5</li><li>x</li></ul>", url="u")
     assert extract_field(n, FieldRule(css="li::text", type="int")) == FieldValue(5, True)
+
+def test_regex_alternation_without_group_match(): assert v(css="p.price::text", regex=r"([0-9.,]+) X|TL", default="yok") == FieldValue("yok", False)
+def test_int_keeps_long_ids_exact(): assert cast_value("12345678901234567", "int", ".") == 12345678901234567 and cast_value("1.0", "int", ".") == 1

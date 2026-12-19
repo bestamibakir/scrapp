@@ -57,4 +57,6 @@ def format_row(row: dict[str, Any], columns: list[str], cfg: OutputConfig) -> di
 def row_key(formatted: dict[str, str], dedup_key: list[str]) -> str:
     if not dedup_key:
         return formatted["_url"]
+    if not any(formatted.get(k) for k in dedup_key):  # no key: the row itself; not its timestamp, so re-scrapes still dedup
+        return "\x1f".join(v for c, v in formatted.items() if c != "_scraped_at")
     return "\x1f".join(formatted.get(k) or "" for k in dedup_key)

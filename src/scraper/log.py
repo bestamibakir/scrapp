@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-_CRED_RE = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s]+@", re.IGNORECASE)
+_CRED_RE = re.compile(r"([a-z][a-z0-9+.-]*://)?[^/\s:@]+:[^/\s]+@", re.IGNORECASE)  # scheme optional: user:pass@host:port
 _EXTRA_KEYS = ("job", "url", "engine", "proxy", "attempt")
 
 
@@ -53,12 +53,14 @@ class _JsonFormatter(logging.Formatter):
 
 
 def setup_logging(level: str, fmt: Literal["text", "json"], log_file: Path | None) -> logging.Logger:
-    logger = logging.getLogger("scraper")
-    for h in list(logger.handlers):
+    logger, lib = logging.getLogger("scraper"), logging.getLogger("scrapling")  # Scrapling's own logger gets our masked handlers
+    for h in {*logger.handlers, *lib.handlers}:
         logger.removeHandler(h)
+        lib.removeHandler(h)
         h.close()
     logger.setLevel(level.upper())
-    logger.propagate = False
+    lib.setLevel(logging.WARNING)
+    logger.propagate = lib.propagate = False
     formatter: logging.Formatter = (
         _JsonFormatter() if fmt == "json" else logging.Formatter("%(asctime)s %(levelname)s %(message)s")
     )
@@ -69,4 +71,5 @@ def setup_logging(level: str, fmt: Literal["text", "json"], log_file: Path | Non
         h.setFormatter(formatter)
         h.addFilter(_MaskFilter())
         logger.addHandler(h)
+        lib.addHandler(h)
     return logger

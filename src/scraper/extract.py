@@ -56,6 +56,8 @@ def cast_value(value: str, type_: str, decimal: str) -> Any:
     if type_ == "float":
         return float(num)
     if type_ == "int":
+        if "." not in num:
+            return int(num)  # not via float: long IDs stay exact
         f = float(num)
         if f != int(f):
             raise ValueError(f"not an integer: {value!r}")
@@ -76,7 +78,7 @@ def _raw_values(node: Selector, rule: FieldRule) -> list[str]:
     for raw in raws:
         m = re.search(rule.regex, raw)
         if m:
-            out.append(m.group(1) if m.re.groups else m.group(0))
+            out.append((m.group(1) or "") if m.re.groups else m.group(0))  # an alternation may leave group 1 unset
     return out
 
 

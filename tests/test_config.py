@@ -75,6 +75,12 @@ def test_pagination_max_alias():
     ({"name": "Kötü Ad"}, "name"),
     ({"pages.detail.items.fields.title": {"css": "h1", "xpath": "//h1"}}, "css"),
     ({"max_dept": 3}, "max_dept"),
+    ({"per_domain_concurrency": 0}, "per_domain_concurrency"),
+    ({"browser.max_tabs": 0}, "browser.max_tabs"),
+    ({"concurrency": 0}, "concurrency"),
+    ({"timeout": 0}, "timeout"),
+    ({"rate_limit.min_delay": -1}, "rate_limit.min_delay"),
+    ({"pages.listing.pagination": {"type": "infinite_scroll", "item_selector": ".q", "max_scrolls": 0}}, "max_scrolls"),
 ])
 def test_invalid_job_reports_readable_error(tmp_path, patch, needle):
     d = base_job()
@@ -93,3 +99,24 @@ def test_yaml_with_bom_and_turkish_loads(tmp_path):
 def test_load_settings_reads_proxy_pools():
     s = load_settings({"PROXIES_DATACENTER": "http://a:1", "LOG_FORMAT": "json"})
     assert s.proxies == {"datacenter": "http://a:1"} and s.log_format == "json"
+
+
+def test_job_file_not_utf8_is_config_error(tmp_path):
+    p = tmp_path / "j.yaml"; p.write_bytes(yaml.safe_dump(base_job()).replace("title", "başlık").encode("cp1254"))
+    with pytest.raises(ConfigError, match="UTF-8"): load_job(p)
+
+
+def test_bad_regex_is_config_error(tmp_path):
+    d = base_job(); set_path(d, "pages.detail.items.fields.title", {"css": "h1::text", "regex": "([0-9"})
+    p = tmp_path / "j.yaml"; p.write_text(yaml.safe_dump(d), encoding="utf-8")
+    with pytest.raises(ConfigError, match="pages.detail.items.fields.title.regex"): load_job(p)
+
+
+def test_domains_are_lowercase():
+    d = base_job(); d["start_urls"] = ["http://Shop.Example.COM/"]
+    assert load_dict(d).domains() == ["shop.example.com"]
+    d["allowed_domains"] = ["Example.COM"]; assert load_dict(d).domains() == ["example.com"]
+
+
+def test_bad_settings_are_config_errors():
+    with pytest.raises(ConfigError, match="PROXY_API_REFRESH|proxy_api_refresh"): load_settings({"PROXY_API_REFRESH": "0"})

@@ -89,3 +89,8 @@ def test_all_cooling_logs_wait(caplog):
     m, t = mgr(["http://u:p@p1:1"], sleep=sleep); m.report("http://u:p@p1:1", "blocked")
     with caplog.at_level("WARNING", logger="scraper"): pick(m)
     assert "60" in caplog.text and "://" not in caplog.text
+
+
+def test_stats_mask_schemeless_credentials(tmp_path):
+    m = ProxyManager(parse_sources("user:pass@127.0.0.1:9", tmp_path), "round_robin", 60, 5)
+    assert m.stats()[0]["proxy"] == "***:***@127.0.0.1:9"
