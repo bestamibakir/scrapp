@@ -1,0 +1,15 @@
+name: quotes_scroll
+engine: browser
+start_urls: ["https://quotes.toscrape.com/scroll"]
+start_page: quotes
+pages:
+  quotes:
+    pagination: {type: infinite_scroll, item_selector: ".quote", max_scrolls: 30, wait_ms: 1200}
+    items:
+      selector: {css: ".quote"}
+      fields:
+        text: {css: ".text::text"}
+        author: {css: ".author::text"}
+        tags: {css: ".tag::text", many: true}
+output:
+  dedup_key: [text, author]

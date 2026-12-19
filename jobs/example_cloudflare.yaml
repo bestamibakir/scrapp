@@ -1,0 +1,9 @@
+name: cf_challenge
+engine: auto
+start_urls: ["https://www.scrapingcourse.com/cloudflare-challenge"]
+start_page: challenge
+pages:
+  challenge:
+    items:
+      fields:
+        heading: {css: "h2::text"}

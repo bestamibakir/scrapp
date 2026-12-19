@@ -1,0 +1,15 @@
+services:
+  scraper:
+    build: .
+    env_file:
+      - path: .env
+        required: false
+    mem_limit: 2g
+    cpus: 2
+    shm_size: 1g
+    stop_grace_period: 40s
+    volumes:
+      - ./jobs:/app/jobs:ro
+      - ./output:/app/output
+      - ./state:/app/state
+      - ./logs:/app/logs

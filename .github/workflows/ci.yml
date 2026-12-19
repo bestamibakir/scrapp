@@ -14,3 +14,25 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python -m pytest
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t scraper .
+      - run: docker run --rm scraper --help
+  smoke:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e .
+      - run: scrapling install
+      - run: scraper run jobs/example_job.yaml --fresh --max-pages 6
+      - run: python tests/smoke/check_csv.py "output/books_*.csv" 5
+      - run: scraper run jobs/example_scroll.yaml --fresh
+      - run: python tests/smoke/check_csv.py "output/quotes_scroll_*.csv" 100
+      - run: scraper run jobs/example_cloudflare.yaml --fresh
+      - run: python tests/smoke/check_csv.py "output/cf_challenge_*.csv" 1 bypassed
