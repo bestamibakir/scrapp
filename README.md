@@ -88,7 +88,7 @@ Varsayılan `pool: none` (proxy yok). Proxy kullanmak için `.env.example` dosya
 
 - Liste: `PROXIES_DATACENTER=http://user:pass@1.2.3.4:8000,http://...`
 - Dosya: `PROXIES_ISP=file:./proxies/isp.txt` (satır başına bir adres)
-- Gateway: `PROXIES_RESIDENTIAL=gateway:http://user-session-{session}:pass@gate.example.com:7000` (`{session}` varsa alan adı başına sabit oturum kimliği üretilir, engelde yenisi seçilir)
+- Gateway: `PROXIES_RESIDENTIAL=gateway:http://user-session-{session}:pass@gate.example.com:7000` (`{session}` varsa: `rotation: sticky` ile alan adı başına sabit bir oturum kimliği üretilir, engelde yenisi seçilir; `round_robin` ve `random` ile her istek yeni bir kimlik, yani yeni bir IP alır)
 - API: `PROXIES_DATACENTER=api:https://...` (satır listesi veya JSON dizi döner; değişken adı seçtiğiniz havuza göre `PROXIES_DATACENTER`, `PROXIES_ISP` veya `PROXIES_RESIDENTIAL`)
 
 Bir değişken virgülle birden çok kaynak alabilir. Diğer ayarlar: `PROXY_API_REFRESH`, `LOG_LEVEL`, `LOG_FORMAT` (`text`/`json`). Günlüklerde proxy parolaları maskelenir. Görevde bir havuz seçilip ilgili değişken tanımsız, yanlış yazılmış veya kaynağı boş ise koşu hiç başlamaz, değişkenin adını veren bir hatayla çıkar (çıkış kodu 2). Tüm proxy'ler kara listeye girerse koşu `Hata: Tüm proxy'ler kara listede` ile durur (çıkış kodu 1) ve `--resume` ile sürdürülebilir.
