@@ -51,13 +51,15 @@ def cast_value(value: str, type_: str, decimal: str) -> Any:
         raise ValueError(f"not a boolean: {value!r}")
     thousands = "." if decimal == "," else ","
     num = re.sub(r"[\s\u00a0]", "", value).replace(thousands, "").replace(decimal, ".")
+    if not re.fullmatch(r"[+-]?\d+(\.\d+)?", num):
+        raise ValueError(f"not a number: {value!r}")
     if type_ == "float":
         return float(num)
     if type_ == "int":
         f = float(num)
         if f != int(f):
             raise ValueError(f"not an integer: {value!r}")
-        return int(num) if re.fullmatch(r"[+-]?\d+", num) else int(f)
+        return int(f)
     raise ValueError(f"unknown type: {type_}")
 
 
@@ -85,7 +87,7 @@ def extract_field(node: Selector, rule: FieldRule) -> FieldValue:
     if not values:
         return FieldValue(missing, False)
     try:
-        cast = [cast_value(x, rule.type, rule.decimal) for x in values]
+        cast = [cast_value(x, rule.type, rule.decimal) for x in (values if rule.many else values[:1])]
     except ValueError:
         return FieldValue(missing, False)
     return FieldValue(cast if rule.many else cast[0], True)

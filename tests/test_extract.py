@@ -50,3 +50,18 @@ def test_items_without_selector_is_single_row_and_counts_defaults():
 
 def test_extract_carry():
     assert extract_carry(N, {"t": FieldRule(css="h1::text")}) == {"t": "Ürün 1"}
+
+
+@pytest.mark.parametrize("raw", ["inf", "Infinity", "nan", "1e5", "1_000"])
+def test_non_plain_numbers_use_default(raw):
+    for t in ("int", "float"):
+        with pytest.raises(ValueError):
+            cast_value(raw, t, ".")
+    n = Selector(content=f"<p>{raw}</p>", url="u")
+    assert extract_field(n, FieldRule(css="p::text", type="int", default=0)) == FieldValue(0, False)
+
+
+def test_single_value_ignores_bad_later_matches():
+    assert v(css="ul.t li::text", type="int", many=False).ok is False  # a is bad
+    n = Selector(content="<ul><li>5</li><li>x</li></ul>", url="u")
+    assert extract_field(n, FieldRule(css="li::text", type="int")) == FieldValue(5, True)

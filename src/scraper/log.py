@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
 
-_CRED_RE = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+_CRED_RE = re.compile(r"([a-z][a-z0-9+.-]*://)[^/\s:@]+:[^/\s]+@", re.IGNORECASE)
 _EXTRA_KEYS = ("job", "url", "engine", "proxy", "attempt")
 
 
@@ -28,6 +28,8 @@ class _MaskFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
         record.msg = mask_secret(record.getMessage())
         record.args = None
+        if record.exc_info:
+            record.exc_text = mask_secret(logging.Formatter().formatException(record.exc_info))
         for key in _EXTRA_KEYS:
             val = getattr(record, key, None)
             if isinstance(val, str):

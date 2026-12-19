@@ -27,3 +27,18 @@ def test_configure_console_survives_cp1252(monkeypatch):
     print("şığ")
     sys.stdout.flush()
     assert raw.getvalue().decode("utf-8").replace("\r\n", "\n") == "şığ\n"
+
+
+def test_mask_secret_password_with_at():
+    assert mask_secret("http://u:p@ss@h:1") == "http://***:***@h:1"
+
+
+def test_text_log_masks_traceback(tmp_path):
+    log = setup_logging("INFO", "text", tmp_path / "t.log")
+    try:
+        raise RuntimeError("proxy http://u:secret@h:1 refused")
+    except RuntimeError:
+        log.exception("boom")
+    for h in log.handlers:
+        h.flush()
+    assert "secret" not in (tmp_path / "t.log").read_text(encoding="utf-8")
