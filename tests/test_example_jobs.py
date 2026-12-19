@@ -17,8 +17,10 @@ def test_example_engines():
     assert load_job(Path("jobs/example_cloudflare.yaml")).effective_engine("challenge") == "auto"
 
 
-def test_check_csv_script(tmp_path):
-    (tmp_path / "a.csv").write_text("\ufeffh\r\nbypassed!\r\n", encoding="utf-8")
+# "\r\r\n" is what Path.write_text made of "\r\n" on Windows: blank rows must not count
+@pytest.mark.parametrize("eol", [b"\r\n", b"\r\r\n"])
+def test_check_csv_script(tmp_path, eol):
+    (tmp_path / "a.csv").write_bytes("\ufeffh".encode("utf-8") + eol + b"bypassed!" + eol)
     ok = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "1", "bypassed"]).returncode
     bad = subprocess.run([sys.executable, "tests/smoke/check_csv.py", str(tmp_path / "*.csv"), "2"]).returncode
     assert (ok, bad) == (0, 1)

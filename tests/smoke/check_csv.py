@@ -12,7 +12,7 @@ def main(argv):
         with open(path, encoding="utf-8-sig", newline="") as f:
             reader = csv.reader(f, delimiter=";")
             next(reader, None)
-            for row in reader:
+            for row in (r for r in reader if any(r)):  # blank rows (e.g. a stray \r) are not data
                 rows += 1
                 found = found or any(needle in cell for cell in row)
     ok = rows >= minimum and found

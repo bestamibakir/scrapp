@@ -336,6 +336,19 @@ imza eşleşmesi. CAPTCHA = imzalardan biri (vars.: `cf-chl`, `challenge-platfor
 durum 403/503 **ve** (`cf-mitigated: challenge` header'ı veya `challenge-platform` / `Just a moment` metni). Header tek
 başına yetmez: çözülmüş 200 yanıtta da `cf-mitigated: challenge` görüldü.
 
+> **Değişiklik notu (2026-12-19, son inceleme):** Yerleşik CAPTCHA imzaları artık yalnızca yanıt zaten şüpheliyken
+> aranır: durum ≥ 400, gövde `min_body_bytes`'tan kısa ya da `expect` tanımlı ve eşleşmiyor. Gerekçe: gerçek sitelerin
+> normal 200 sayfalarında bu imzalar bulunuyor (Cloudflare'in eklediği `/cdn-cgi/challenge-platform/scripts/jsd/main.js`,
+> bülten formundaki `g-recaptcha`, DataDome'un etiket betiği `datadome`); böyle her sayfa ilk denemede
+> `captcha_unsolved` ile kalıcı olarak başarısız oluyordu ve hiçbir YAML ayarı bunu önleyemiyordu. Bu yüzden README her
+> sayfa türüne `expect` yazmayı önerir. Değişmeyenler: kullanıcının `detect.markers` imzaları her sayfada aranır;
+> Cloudflare kuralı (403/503 ve header ya da gövde imzası) aynıdır. Aynı turda: `block_statuses` dışındaki ≥ 500
+> durumlar `server_error` olur, timeout gibi yeniden denenir (bekleme + proxy değişimi, motor yükseltmesi yok) ve
+> denemeler bitince `failed` olur; engel ya da 404/410 olmayan diğer ≥ 400 durumlar çıkarım yapılmadan, yeniden
+> denenmeden `http_<n>` sebebiyle `failed` olur. CAPTCHA tespiti, yükseltme mümkünken engel gibi işlenir (proxy
+> değişimi, sonra tarayıcı); `CaptchaSolver` yalnızca yükseltme kalmadığında (zaten tarayıcıda ya da sayfa motoru
+> `http`'ye zorlanmış) çağrılır. Bu, aşağıdaki Escalation sırasıyla uyumludur.
+
 **Escalation (istek başına, `retry.max_attempts` içinde):** her yeniden denemede üstel bekleme + tam jitter ve alan
 adı yavaşlatılır; ayrıca sırayla: 1) proxy değiştir (eskisi soğur) → 2) `auto` ise tarayıcıya yükselt (Cloudflare
 işaretliyse `solve_cloudflare`) → 3) CAPTCHA ise `CaptchaSolver.solve(context)`; `none` çözücü "çözülemedi" döner →

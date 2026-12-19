@@ -42,12 +42,14 @@ scraper run GÖREV.yaml [--resume | --fresh] [--max-pages N] [--dry-run] [--log-
 ```
 
 - Bu görev için daha önce kaydedilmiş durum varsa `--resume` veya `--fresh` vermeniz zorunludur.
-- `--resume`: kaldığı yerden devam eder; CSV'ye mükerrer satır eklenmez. Görevdeki sütun kümesi değiştiyse `--resume` reddedilir.
+- `--resume`: kaldığı yerden devam eder; CSV'ye mükerrer satır eklenmez. Görevdeki sütun kümesi değiştiyse `--resume` reddedilir. Başarısız sayfalar deneme hakları sıfırlanarak yeniden denenir (ör. site çöktüğü için düşen sayfalar ve arkalarındaki sayfalar); kalıcı sebepler yeniden denenmez: engel durumu olmayan 4xx (`http_404`, `http_401` …), robots.txt ve çözülemeyen CAPTCHA.
 - `--fresh`: sıfırdan başlar. Eski CSV silinmez; yeni dosya yazılır (`local.csv` varsa `local_2.csv`).
 - `--max-pages N`: en fazla N sayfa getirir (deneme için).
 - `--dry-run`: CSV yazmadan ilk satırları tablo olarak gösterir.
 
 Çıkış kodları: `0` başarılı, `1` hata (ör. `Hata: Tüm proxy'ler kara listede`; `--resume` ile devam edilebilir), `2` kullanım/görev dosyası hatası, `3` devam/yeni başlama kararı gerekli veya durum çakışması, `130` kullanıcı durdurdu.
+
+Aynı görevi aynı anda iki kez çalıştırmayın (ör. iki terminalde ya da yerelde ve Docker'da aynı `state/` ile): kilit dosyası yoktur, iki koşu aynı durum veritabanına ve CSV'ye yazar.
 
 Durdurma: Ctrl+C veya SIGTERM'de yeni sayfa alınmaz, uçuştaki sayfalar için en fazla 30 sn beklenir, durum kaydedilir ve `130` ile çıkılır. İkinci Ctrl+C anında çıkar. Sonra `--resume` ile devam edebilirsiniz.
 
@@ -65,17 +67,18 @@ Tam örnek: `jobs/example_job.yaml`. Özet:
 | `robots_txt`, `retry`, `headers`, `cookies` | robots.txt saygısı, üstel geri çekilmeli yeniden deneme, ek başlık/çerez |
 | `proxy` | `pool` (`none`/`datacenter`/`isp`/`residential`), `rotation` (`round_robin`/`random`/`sticky`), `cooldown`, `max_failures`, `health_check` |
 | `browser` | `headless`, `max_tabs`, `recycle_after`, `block_resources`, `block_ads`, `blocked_domains`, `solve_cloudflare` |
-| `detect` | `block_statuses`, `min_body_bytes`, `markers`, `captcha_solver` (`none`/`manual`) |
+| `detect` | `block_statuses`, `min_body_bytes`, `markers`, `captcha_solver` (`none`/`manual`). `block_statuses` dışındaki 5xx yanıtlar bekleyip proxy değiştirerek yeniden denenir; diğer 4xx yanıtlar (`404`, `401` …) yeniden denenmeden başarısız sayılır |
 | `pages` | Sayfa türleri; her biri `items`, `follow`, `pagination`, `expect`, `actions` içerebilir |
-| `output` | `dir`, `filename`, `encoding`, `delimiter`, `quoting`, `list_mode`, `join_sep`, `include_meta`, `rotate_rows`, `escape_formulas`, `dedup_key` |
+| `output` | `dir`, `filename`, `encoding`, `delimiter`, `quoting`, `list_mode`, `join_sep`, `include_meta`, `rotate_rows`, `flush_rows`, `flush_seconds` (CSV'ye kaç satırda / kaç saniyede bir yazılacağı; hangisi önce dolarsa), `escape_formulas`, `dedup_key` |
 
 Sayfa türleri:
 
 - `items.selector`: boşsa sayfa başına tek öğe; `css`/`xpath` verilirse tekrar eden kart. Kart seçilirse `output.dedup_key` zorunludur.
-- `items.fields`: her alan tam olarak biri `css` | `xpath` | `regex` olmalı; ek olarak `many`, `clean` (`strip`, `collapse_ws`, `strip_html`), `type` (`str|int|float|bool`), `decimal`, `default`, `required`.
+- `items.fields`: `css` ile `xpath` birlikte verilemez; `regex` tek başına (ham HTML'de) ya da `css`/`xpath` ile birlikte (seçilen metinde) kullanılabilir; en az biri gerekir. Ek olarak `many`, `clean` (`strip`, `collapse_ws`, `strip_html`), `type` (`str|int|float|bool`), `decimal`, `default`, `required`.
 - `follow`: `{css, page, carry}`; bulunan linkler `page` türüyle kuyruğa girer. `carry` ebeveyn sayfadan alınan alanları çocuk satırına taşır.
-- `pagination`: `next_link` (`css`, `max_pages`), `query_param` (`param`, `start`, `step`, `max`, `stop_when_empty`) veya `infinite_scroll` (`item_selector`, `max_scrolls`, `wait_ms`; tarayıcı gerekir).
+- `pagination`: `max_pages` (varsayılan 50) sayfadan sonra durur. Türler: `next_link` (`css`, `max_pages`), `query_param` (`param`, `start`, `step`, `max`, `stop_when_empty`) veya `infinite_scroll` (`item_selector`, `max_scrolls`, `wait_ms`; tarayıcı gerekir).
 - `actions` (tarayıcı): sırayla `scroll`, `click`, `wait_for`, `wait_ms`.
+- `expect`: her sayfa türüne bir `expect` seçicisi yazmanız önerilir (ör. ürün sayfasında `div.product`). Sayfa beklenen içeriği taşımıyorsa engel sayılır ve yeniden denenir. CAPTCHA imzaları (`g-recaptcha`, `challenge-platform`, `datadome` …) normal sayfalarda da bulunabildiği için yalnızca yanıt zaten şüpheliyken (durum ≥ 400, gövde `min_body_bytes`'tan kısa ya da `expect` eşleşmiyor) aranır; `expect` olmadan CAPTCHA sayfası çoğu zaman yakalanamaz.
 
 Görev dosyası çalışmadan önce doğrulanır; hatalar satır/alan adıyla bildirilir.
 
@@ -86,9 +89,9 @@ Varsayılan `pool: none` (proxy yok). Proxy kullanmak için `.env.example` dosya
 - Liste: `PROXIES_DATACENTER=http://user:pass@1.2.3.4:8000,http://...`
 - Dosya: `PROXIES_ISP=file:./proxies/isp.txt` (satır başına bir adres)
 - Gateway: `PROXIES_RESIDENTIAL=gateway:http://user-session-{session}:pass@gate.example.com:7000` (`{session}` varsa alan adı başına sabit oturum kimliği üretilir, engelde yenisi seçilir)
-- API: `PROXIES_X=api:https://...` (satır listesi veya JSON dizi döner)
+- API: `PROXIES_DATACENTER=api:https://...` (satır listesi veya JSON dizi döner; değişken adı seçtiğiniz havuza göre `PROXIES_DATACENTER`, `PROXIES_ISP` veya `PROXIES_RESIDENTIAL`)
 
-Bir değişken virgülle birden çok kaynak alabilir. Diğer ayarlar: `PROXY_API_REFRESH`, `LOG_LEVEL`, `LOG_FORMAT` (`text`/`json`). Günlüklerde proxy parolaları maskelenir. Tüm proxy'ler kara listeye girerse koşu `Hata: Tüm proxy'ler kara listede` ile durur (çıkış kodu 1) ve `--resume` ile sürdürülebilir.
+Bir değişken virgülle birden çok kaynak alabilir. Diğer ayarlar: `PROXY_API_REFRESH`, `LOG_LEVEL`, `LOG_FORMAT` (`text`/`json`). Günlüklerde proxy parolaları maskelenir. Görevde bir havuz seçilip ilgili değişken tanımsız, yanlış yazılmış veya kaynağı boş ise koşu hiç başlamaz, değişkenin adını veren bir hatayla çıkar (çıkış kodu 2). Tüm proxy'ler kara listeye girerse koşu `Hata: Tüm proxy'ler kara listede` ile durur (çıkış kodu 1) ve `--resume` ile sürdürülebilir.
 
 ## Docker
 
@@ -101,7 +104,7 @@ docker compose run --rm scraper run jobs/example_job.yaml --resume   # başka g�
 - `jobs/` salt okunur, `output/`, `state/`, `logs/` bilgisayarınızdaki klasörlerle paylaşılır. Konteyner root olmayan kullanıcıyla (UID 1000) çalışır; Linux'ta bu üç klasörün UID 1000'e yazılabilir olması gerekir (ör. `mkdir -p output state logs && sudo chown 1000:1000 output state logs`).
 - Sınırlar: 2 GB bellek, 2 CPU, 1 GB `/dev/shm` (Chromium için).
 - Temiz kapanış için `stop_grace_period: 40s` ayarlıdır. Düz `docker stop` varsayılan 10 sn sonra öldürür; bu nedenle `docker stop -t 40 <konteyner>` kullanın.
-- Proxy ayarları için `.env` dosyası okunur (yoksa sorun olmaz).
+- Proxy ayarları için `.env` dosyası okunur (yoksa sorun olmaz; bu `env_file: required: false` ayarı Docker Compose 2.24 veya üstünü gerektirir).
 
 ## Windows notu
 

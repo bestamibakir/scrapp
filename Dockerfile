@@ -5,7 +5,8 @@ COPY pyproject.toml ./
 COPY src ./src
 # Sıra önemli: tarayıcı root olarak /ms-playwright'a kurulur, sonra root olmayan kullanıcıya geçilir.
 RUN pip install --no-cache-dir . && scrapling install && chmod -R a+rX /ms-playwright
-RUN useradd -m -u 1000 app
+# /app is created and chowned while still root: the app user must be able to write output/, state/, logs/ there.
+RUN useradd -m -u 1000 app && mkdir -p /app && chown app:app /app
 USER app
 WORKDIR /app
 COPY --chown=app:app jobs ./jobs
